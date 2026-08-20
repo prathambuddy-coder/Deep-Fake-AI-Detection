@@ -1,0 +1,6 @@
+sender,receiver,file_id,timestamp
+User_A,User_B,001,10:00
+User_A,User_C,001,10:05
+User_B,User_D,001,10:10
+User_C,User_E,001,10:15
+User_D,User_F,001,10:20

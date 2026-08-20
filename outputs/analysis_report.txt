@@ -1,0 +1,49 @@
+=================================================================
+       DEEPFAKE DETECTION -- AUTHENTICITY REPORT
+=================================================================
+  Report ID : 20260820_110552
+  Timestamp : 2026-08-20T11:05:52.194335
+  File      : D:\mdm cp\Deepfake_Detection\uploads\Pankaj Chaudary.jpeg
+
+-----------------------------------------------------------------
+  STAGE 1: FILE METADATA
+─────────────────────────────────────────────────────────────────
+  Filename  : Pankaj Chaudary.jpeg
+  Extension : .jpeg
+  Size      : 398,747 bytes
+  Type      : image
+  Exists    : True
+
+─────────────────────────────────────────────────────────────────
+  STAGE 2: PROPOSITIONAL LOGIC (Metadata Validation)
+─────────────────────────────────────────────────────────────────
+  P (file type valid)     : [Y] TRUE
+  Q (file size valid)     : [Y] TRUE
+  R (metadata available)  : [Y] TRUE
+  P AND Q AND R           : [Y] TRUE
+  Verdict                 : PASS
+
+─────────────────────────────────────────────────────────────────
+  STAGE 3-5: SHA-256 HASH COMPARISON (Modular Arithmetic)
+─────────────────────────────────────────────────────────────────
+  Current SHA-256  : 48d1509bac2acfe8a6604a4ed6c9105d3e038ee6e36e0a494b5d845d66bbe0a7
+  Original SHA-256 : N/A (not registered)
+  Hashes Match     : [X] NO
+  Verdict          : Unknown
+
+─────────────────────────────────────────────────────────────────
+  STAGE 6-7: GRAPH ANALYSIS (Propagation Network)
+─────────────────────────────────────────────────────────────────
+  Total Users       : 6
+  Total Connections  : 5
+  Patient Zero       : User_A
+  Propagation Paths :
+    -> User_B: User_A → User_B
+    -> User_C: User_A → User_C
+    -> User_D: User_A → User_B → User_D
+    -> User_E: User_A → User_C → User_E
+    -> User_F: User_A → User_B → User_D → User_F
+
+=================================================================
+  FINAL VERDICT: [????]  UNVERIFIED  [????]
+=================================================================

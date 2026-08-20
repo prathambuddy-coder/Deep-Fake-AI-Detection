@@ -1,0 +1,66 @@
+{
+  "report_id": "20260820_110552",
+  "timestamp": "2026-08-20T11:05:52.194335",
+  "file_analyzed": "D:\\mdm cp\\Deepfake_Detection\\uploads\\Pankaj Chaudary.jpeg",
+  "metadata": {
+    "filename": "Pankaj Chaudary.jpeg",
+    "extension": ".jpeg",
+    "size_bytes": 398747,
+    "file_type": "image",
+    "exists": true
+  },
+  "logic_analysis": {
+    "P_file_type_valid": true,
+    "Q_file_size_valid": true,
+    "R_metadata_available": true,
+    "overall_P_and_Q_and_R": true,
+    "verdict": "PASS"
+  },
+  "hash_analysis": {
+    "current_sha256": "48d1509bac2acfe8a6604a4ed6c9105d3e038ee6e36e0a494b5d845d66bbe0a7",
+    "original_sha256": null,
+    "hashes_match": false,
+    "verdict": "Unknown"
+  },
+  "final_verdict": "UNVERIFIED",
+  "graph_analysis": {
+    "total_users": 6,
+    "total_connections": 5,
+    "patient_zero": [
+      "User_A"
+    ],
+    "degree_data": {
+      "User_A": {
+        "in_degree": 0,
+        "out_degree": 2
+      },
+      "User_B": {
+        "in_degree": 1,
+        "out_degree": 1
+      },
+      "User_C": {
+        "in_degree": 1,
+        "out_degree": 1
+      },
+      "User_D": {
+        "in_degree": 1,
+        "out_degree": 1
+      },
+      "User_E": {
+        "in_degree": 1,
+        "out_degree": 0
+      },
+      "User_F": {
+        "in_degree": 1,
+        "out_degree": 0
+      }
+    },
+    "propagation_paths": {
+      "User_B": "User_A \u2192 User_B",
+      "User_C": "User_A \u2192 User_C",
+      "User_D": "User_A \u2192 User_B \u2192 User_D",
+      "User_E": "User_A \u2192 User_C \u2192 User_E",
+      "User_F": "User_A \u2192 User_B \u2192 User_D \u2192 User_F"
+    }
+  }
+}

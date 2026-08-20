@@ -1,0 +1,11 @@
+file_id,filename,extension,size_bytes,file_type,exists,expected_verdict
+001,image1.jpg,.jpg,245678,image,True,PASS
+002,image2.png,.png,89012,image,True,PASS
+003,image3.bmp,.bmp,512340,image,True,PASS
+004,malware.exe,.exe,102400,unknown,True,FLAG
+005,document.pdf,.pdf,45000,unknown,True,FLAG
+006,huge_image.jpg,.jpg,15728640,image,True,FLAG
+007,empty_file.jpg,.jpg,0,image,True,FLAG
+008,missing_file.jpg,.jpg,0,unknown,False,FLAG
+009,valid_small.png,.png,1024,image,True,PASS
+010,valid_gif.gif,.gif,204800,image,True,PASS
