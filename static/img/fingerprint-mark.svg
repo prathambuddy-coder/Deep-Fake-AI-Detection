@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 212" fill="none">
+  <title>Split fingerprint</title>
+  <style>
+    :root {
+      --print-ink: #075951;
+      --print-violet: #6656a6;
+    }
+  </style>
+  <defs>
+    <g id="ridges" stroke-width="7.5" stroke-linecap="round">
+      <path d="M42 39C60 19 83 10 108 12c29 2 50 15 64 36"/>
+      <path d="M27 84c5-35 36-61 71-61 44 0 78 32 79 73"/>
+      <path d="M21 120c8-10 13-21 15-34 5-30 30-51 62-51 37 0 66 28 67 65 0 14-2 25-6 35"/>
+      <path d="M24 138c13-14 20-29 23-48 4-26 25-44 51-44 32 0 55 24 55 55 0 24-6 43-17 61"/>
+      <path d="M31 151c15-16 23-34 27-58 3-21 19-35 40-35 26 0 43 18 43 43 0 30-10 55-27 77"/>
+      <path d="M41 161c16-19 25-39 28-65 2-15 14-26 29-26 19 0 31 14 31 32 0 32-12 59-33 84"/>
+      <path d="M51 169c17-20 27-42 29-70 1-10 9-17 18-17 11 0 19 9 19 21 0 34-14 60-37 85"/>
+      <path d="M63 176c17-21 26-43 29-73 .5-5 3-9 7-9s6 4 6 10c-1 32-12 55-33 79"/>
+    </g>
+    <clipPath id="first"><path d="M0 0h134L78 204H0Z"/></clipPath>
+    <clipPath id="second"><path d="M134 0h70v204H78Z"/></clipPath>
+  </defs>
+  <g transform="translate(8 5) rotate(8 100 100)">
+    <use href="#ridges" stroke="var(--print-ink)" clip-path="url(#first)"/>
+    <g transform="translate(10 3)">
+      <use href="#ridges" stroke="var(--print-violet)" clip-path="url(#second)"/>
+    </g>
+  </g>
+</svg>

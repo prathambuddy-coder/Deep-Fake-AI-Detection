@@ -111,7 +111,7 @@ def get_propagation_paths(graph, source):
     return paths
 
 
-def analyze_network(file_path):
+def analyze_network(file_path, file_hash=None):
     """
     Performs the complete graph analysis.
 
@@ -120,7 +120,9 @@ def analyze_network(file_path):
         result: A dictionary with analysis results
     """
 
-    data = load_network_data(file_path)
+    data = pd.read_csv(file_path, dtype=str, keep_default_na=False)
+    if file_hash is not None:
+        data = data[data["file_id"].str.lower() == file_hash.lower()] if file_hash else data.iloc[:0]
 
     graph = create_graph(data)
 
@@ -130,8 +132,10 @@ def analyze_network(file_path):
 
     # Get propagation paths from the primary source
     propagation_paths = {}
-    if sources:
-        propagation_paths = get_propagation_paths(graph, sources[0])
+    for source in sources:
+        for target, path in get_propagation_paths(graph, source).items():
+            if target not in propagation_paths or len(path) < len(propagation_paths[target]):
+                propagation_paths[target] = path
 
     result = {
         "number_of_users": graph.number_of_nodes(),

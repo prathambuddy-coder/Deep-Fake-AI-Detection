@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: deepfake-ai-detection
+    runtime: python
+    plan: free
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    startCommand: gunicorn -c gunicorn_config.py app:app
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: SECRET_KEY
+        generateValue: true
+      - key: TRUST_PROXY
+        value: "1"
+      - key: WEB_CONCURRENCY
+        value: "2"
+      - key: FLASK_DEBUG
+        value: "0"

@@ -3,398 +3,375 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="Deepfake AI Detection System — Verify file authenticity using Propositional Logic, SHA-256 Hashing, and Graph Theory">
-    <title>Deepfake AI Detection System</title>
+    <meta name="description" content="Detect AI-generated images & videos, verify file integrity with SHA-256 fingerprints, and trace file-sharing paths — DeepFake Detector">
+    <meta name="theme-color" content="#e9f6ec">
+    {% set brand_mark = url_for('static', filename='favicon.svg', v='profile-d') %}
+    <link rel="icon" type="image/svg+xml" href="{{ brand_mark }}">
+    <title>DeepFake Detector · Media verification</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/css/style.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@400;500;600&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v=asset_v) }}">
+    <script src="{{ url_for('static', filename='js/app.js', v=asset_v) }}" defer></script>
 </head>
 <body>
+    <!-- Icon library -->
+    <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <symbol id="icon-shield"  viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></symbol>
+        <symbol id="icon-image"   viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></symbol>
+        <symbol id="icon-video"   viewBox="0 0 24 24"><path d="m16 8 5-3v14l-5-3"/><rect x="3" y="5" width="13" height="14" rx="2"/></symbol>
+        <symbol id="icon-file"    viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h6"/></symbol>
+        <symbol id="icon-network" viewBox="0 0 24 24"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 10.5 6.8-4M8.6 13.5l6.8 4"/></symbol>
+        <symbol id="icon-info"    viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></symbol>
+        <symbol id="icon-upload"  viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M12 3v12m-5-7 5-5 5 5"/></symbol>
+        <symbol id="icon-close"   viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+        <symbol id="icon-save"    viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8M7 3v5h8"/></symbol>
+        <symbol id="icon-hash"    viewBox="0 0 24 24"><path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/></symbol>
+        <symbol id="icon-logic"   viewBox="0 0 24 24"><path d="M2 12h4l3-8 6 16 3-8h4"/></symbol>
+        <symbol id="icon-check"   viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+        <symbol id="icon-alert"   viewBox="0 0 24 24"><path d="m10.3 3.9-8.5 14.2A2 2 0 0 0 3.5 21h17a2 2 0 0 0 1.7-2.9L13.7 3.9a2 2 0 0 0-3.4 0ZM12 9v4M12 17h.01"/></symbol>
+        <symbol id="icon-ai"      viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3m-2.9-7.1-2.1 2.1M7.1 16.9l-2.1 2.1M16.9 16.9l2.1 2.1M7.1 7.1 5 5"/></symbol>
+        <symbol id="icon-scan"    viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="3" y1="12" x2="21" y2="12"/></symbol>
+        <symbol id="icon-bot"     viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M12 2v4M8 15h.01M16 15h.01M9 11V8a3 3 0 0 1 6 0v3"/></symbol>
+    </svg>
 
-    <!-- Animated Background -->
-    <div class="bg-grid"></div>
-    <div class="bg-glow bg-glow-1"></div>
-    <div class="bg-glow bg-glow-2"></div>
+    <a class="skip-link" href="#mainContent">Skip to content</a>
 
-    <!-- Header -->
-    <header class="header">
-        <div class="header-content">
-            <div class="logo">
-                <div class="logo-icon">
-                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-                    </svg>
-                </div>
-                <div>
-                    <h1 class="logo-text">DeepFake Detector</h1>
-                    <p class="logo-sub">AI Detection System v1.0</p>
-                </div>
-            </div>
-            <nav class="nav-pills">
-                <button class="nav-pill active" data-section="detect">Detect</button>
-                <button class="nav-pill" data-section="network">Network</button>
-                <button class="nav-pill" data-section="about">About</button>
+    <header class="site-header" id="siteHeader">
+        <div class="header-inner">
+            <a class="brand" href="#detect" aria-label="DeepFake Detector home">
+                <img class="brand-mark" src="{{ brand_mark }}" width="36" height="36" alt="">
+                <span class="brand-name">DeepFake Detector</span>
+            </a>
+            <button class="menu-toggle" id="menuToggle" type="button" aria-controls="primaryNavigation" aria-expanded="false" aria-label="Open navigation" hidden>
+                <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+            </button>
+            <nav class="primary-navigation" id="primaryNavigation" aria-label="Main navigation">
+                <a class="nav-pill active" href="#detect" data-section="detect" aria-controls="section-detect" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#icon-shield"/></svg><span>Verify</span></a>
+                <a class="nav-pill" href="#network" data-section="network" aria-controls="section-network"><svg class="icon" aria-hidden="true"><use href="#icon-network"/></svg><span>Network</span></a>
+                <a class="nav-pill" href="#about" data-section="about" aria-controls="section-about"><svg class="icon" aria-hidden="true"><use href="#icon-info"/></svg><span>About</span></a>
+                <button class="btn btn-primary mobile-new-analysis" type="button" data-new-analysis>New analysis</button>
             </nav>
+            <div class="header-actions"><button class="btn btn-primary" type="button" data-new-analysis><svg class="icon" aria-hidden="true"><use href="#icon-upload"/></svg>New analysis</button></div>
         </div>
     </header>
 
-    <!-- Main Content -->
-    <main class="main-content">
+    <div class="app-shell">
+        <div class="workspace">
+            <main class="main-content" id="mainContent" tabindex="-1">
 
-        <!-- DETECT Section -->
-        <section id="section-detect" class="section active">
+                <!-- ═══════════════════════════════════════ DETECT ════════════════════════════════════════ -->
+                <section id="section-detect" class="section active" aria-labelledby="detectTitle">
+                    <header class="verification-intro">
+                        <div class="intro-copy">
+                            <h1 id="detectTitle">Media verification</h1>
+                            <p class="page-description">Detect AI-generated content, verify file integrity with SHA-256 fingerprints, and trace sharing history.</p>
+                        </div>
+                        <img class="fingerprint-emblem" src="{{ url_for('static', filename='img/fingerprint-mark.svg') }}" width="224" height="212" alt="">
+                    </header>
 
-            <!-- Category Selection -->
-            <div class="category-section">
-                <h2 class="section-title">Select File Category</h2>
-                <p class="section-desc">Choose the type of file you want to verify for authenticity</p>
-                <div class="category-cards">
-                    <div class="category-card active" data-category="image">
-                        <div class="card-icon card-icon-image">
-                            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
-                                <circle cx="8.5" cy="8.5" r="1.5"/>
-                                <polyline points="21 15 16 10 5 21"/>
-                            </svg>
-                        </div>
-                        <h3>Images</h3>
-                        <p>JPG, PNG, BMP, GIF, WebP</p>
-                    </div>
-                    <div class="category-card" data-category="video">
-                        <div class="card-icon card-icon-video">
-                            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                                <polygon points="23 7 16 12 23 17 23 7"/>
-                                <rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
-                            </svg>
-                        </div>
-                        <h3>Videos</h3>
-                        <p>MP4, AVI, MOV, MKV, WebM</p>
-                    </div>
-                    <div class="category-card" data-category="text">
-                        <div class="card-icon card-icon-text">
-                            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-                                <polyline points="14 2 14 8 20 8"/>
-                                <line x1="16" y1="13" x2="8" y2="13"/>
-                                <line x1="16" y1="17" x2="8" y2="17"/>
-                                <polyline points="10 9 9 9 8 9"/>
-                            </svg>
-                        </div>
-                        <h3>Text Files</h3>
-                        <p>TXT, PDF, DOC, CSV, JSON</p>
-                    </div>
-                </div>
-            </div>
+                    <div class="inspection-layout">
+                        <div class="verification-panel panel">
+                            <div class="panel-heading">
+                                <h2>Inspect a file</h2>
+                                <span class="subtle mono" id="uploadLimit" data-bytes="{{ max_file_bytes }}">{{ max_file_bytes // 1048576 }} MB max.</span>
+                            </div>
 
-            <!-- Upload Zone -->
-            <div class="upload-section">
-                <div class="upload-zone" id="uploadZone">
-                    <div class="upload-icon">
-                        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                            <polyline points="17 8 12 3 7 8"/>
-                            <line x1="12" y1="3" x2="12" y2="15"/>
-                        </svg>
-                    </div>
-                    <h3>Drag & drop your file here</h3>
-                    <p>or click to browse</p>
-                    <div class="upload-formats" id="uploadFormats">Supported: JPG, PNG, BMP, GIF, WebP</div>
-                    <input type="file" id="fileInput" hidden>
-                </div>
+                            <!-- Category selector -->
+                            <div class="category-section">
+                                <h3 class="sr-only" id="categoryLabel">File category</h3>
+                                <div class="category-cards" role="group" aria-labelledby="categoryLabel">
+                                    <button type="button" class="category-card active" data-category="image" aria-pressed="true">
+                                        <svg class="icon" aria-hidden="true"><use href="#icon-image"/></svg>
+                                        <span class="category-text"><span class="category-name">Images</span><span class="category-formats">JPG, PNG, WebP + more</span></span>
+                                        <span class="selection-indicator" aria-hidden="true"></span>
+                                    </button>
+                                    <button type="button" class="category-card" data-category="video" aria-pressed="false">
+                                        <svg class="icon" aria-hidden="true"><use href="#icon-video"/></svg>
+                                        <span class="category-text"><span class="category-name">Videos</span><span class="category-formats">MP4, MOV, WebM + more</span></span>
+                                        <span class="selection-indicator" aria-hidden="true"></span>
+                                    </button>
+                                    <button type="button" class="category-card" data-category="text" aria-pressed="false">
+                                        <svg class="icon" aria-hidden="true"><use href="#icon-file"/></svg>
+                                        <span class="category-text"><span class="category-name">Text files</span><span class="category-formats">TXT, PDF, DOC + more</span></span>
+                                        <span class="selection-indicator" aria-hidden="true"></span>
+                                    </button>
+                                </div>
+                            </div>
 
-                <!-- File Preview -->
-                <div class="file-preview" id="filePreview" style="display:none;">
-                    <div class="file-info">
-                        <div class="file-icon" id="fileIcon">
-                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                                <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/>
-                                <polyline points="13 2 13 9 20 9"/>
-                            </svg>
+                            <!-- Upload zone -->
+                            <div class="upload-layout">
+                                <div class="upload-section">
+                                    <input type="file" id="fileInput" accept=".jpg,.jpeg,.png,.bmp,.gif,.webp" hidden>
+                                    <button type="button" class="upload-zone" id="uploadZone" aria-label="Choose a file to inspect" aria-describedby="uploadFormats uploadLimit uploadError">
+                                        <span class="upload-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-upload"/></svg></span>
+                                        <span class="upload-title">Drop your file here</span>
+                                        <span class="upload-formats" id="uploadFormats">JPG, PNG, BMP, GIF, WebP</span>
+                                        <span class="browse-button">Browse files <span aria-hidden="true">→</span></span>
+                                    </button>
+                                    <div class="file-preview" id="filePreview" hidden>
+                                        <div class="preview-stage" id="previewStage">
+                                            <svg class="icon preview-file-icon" aria-hidden="true"><use href="#icon-file"/></svg>
+                                            <img id="imagePreview" alt="Selected file preview" hidden>
+                                            <video id="videoPreview" controls muted playsinline preload="metadata" hidden></video>
+                                        </div>
+                                        <div class="file-info">
+                                            <svg class="icon" aria-hidden="true"><use href="#icon-file"/></svg>
+                                            <div class="file-details">
+                                                <span class="file-name" id="fileName"></span>
+                                                <span class="file-size mono" id="fileSize"></span>
+                                            </div>
+                                            <button type="button" class="btn-remove" id="btnRemove" aria-label="Remove selected file">
+                                                <svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg>
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <div class="action-buttons" id="actionButtons" hidden>
+                                        <button type="button" class="btn btn-primary" id="btnCheck"><svg class="icon" aria-hidden="true"><use href="#icon-shield"/></svg>Verify file</button>
+                                        <button type="button" class="btn btn-secondary" id="btnRegister"><svg class="icon" aria-hidden="true"><use href="#icon-save"/></svg>Register original</button>
+                                    </div>
+                                    <p class="inline-error" id="uploadError" role="alert" hidden></p>
+                                </div>
+                            </div>
                         </div>
-                        <div class="file-details">
-                            <span class="file-name" id="fileName"></span>
-                            <span class="file-size" id="fileSize"></span>
-                        </div>
-                        <button class="btn-remove" id="btnRemove" title="Remove file">
-                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <line x1="18" y1="6" x2="6" y2="18"/>
-                                <line x1="6" y1="6" x2="18" y2="18"/>
-                            </svg>
-                        </button>
-                    </div>
-                </div>
 
-                <!-- Action Buttons -->
-                <div class="action-buttons" id="actionButtons" style="display:none;">
-                    <button class="btn btn-primary" id="btnCheck">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-                        </svg>
-                        Verify Authenticity
-                    </button>
-                    <button class="btn btn-secondary" id="btnRegister">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/>
-                            <polyline points="17 21 17 13 7 13 7 21"/>
-                            <polyline points="7 3 7 8 15 8"/>
-                        </svg>
-                        Register as Original
-                    </button>
-                </div>
-            </div>
-
-            <!-- Pipeline Progress -->
-            <div class="pipeline-section" id="pipelineSection" style="display:none;">
-                <h2 class="section-title">Detection Pipeline</h2>
-                <div class="pipeline-steps">
-                    <div class="pipeline-step" id="step1">
-                        <div class="step-number">1</div>
-                        <div class="step-content">
-                            <h4>Metadata Extraction</h4>
-                            <p>Reading file properties</p>
-                        </div>
-                        <div class="step-status"></div>
-                    </div>
-                    <div class="pipeline-connector"></div>
-                    <div class="pipeline-step" id="step2">
-                        <div class="step-number">2</div>
-                        <div class="step-content">
-                            <h4>Propositional Logic</h4>
-                            <p>P AND Q AND R validation</p>
-                        </div>
-                        <div class="step-status"></div>
-                    </div>
-                    <div class="pipeline-connector"></div>
-                    <div class="pipeline-step" id="step3">
-                        <div class="step-number">3</div>
-                        <div class="step-content">
-                            <h4>SHA-256 Hashing</h4>
-                            <p>Computing cryptographic hash</p>
-                        </div>
-                        <div class="step-status"></div>
-                    </div>
-                    <div class="pipeline-connector"></div>
-                    <div class="pipeline-step" id="step4">
-                        <div class="step-number">4</div>
-                        <div class="step-content">
-                            <h4>Hash Comparison</h4>
-                            <p>Comparing with stored hash</p>
-                        </div>
-                        <div class="step-status"></div>
-                    </div>
-                    <div class="pipeline-connector"></div>
-                    <div class="pipeline-step" id="step5">
-                        <div class="step-number">5</div>
-                        <div class="step-content">
-                            <h4>Final Verdict</h4>
-                            <p>Generating report</p>
-                        </div>
-                        <div class="step-status"></div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Results -->
-            <div class="results-section" id="resultsSection" style="display:none;">
-                <h2 class="section-title">Analysis Results</h2>
-
-                <!-- Verdict Banner -->
-                <div class="verdict-banner" id="verdictBanner">
-                    <div class="verdict-icon" id="verdictIcon"></div>
-                    <div class="verdict-text">
-                        <h2 id="verdictTitle">AUTHENTIC</h2>
-                        <p id="verdictDesc">File integrity verified successfully</p>
-                    </div>
-                </div>
-
-                <!-- Detail Cards -->
-                <div class="result-cards">
-                    <!-- File Info -->
-                    <div class="result-card">
-                        <div class="result-card-header">
-                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/>
-                                <polyline points="13 2 13 9 20 9"/>
-                            </svg>
-                            <h3>File Information</h3>
-                        </div>
-                        <div class="result-card-body">
-                            <div class="result-row"><span>Filename</span><span id="resFilename">-</span></div>
-                            <div class="result-row"><span>Type</span><span id="resType">-</span></div>
-                            <div class="result-row"><span>Size</span><span id="resSize">-</span></div>
-                            <div class="result-row"><span>Category</span><span id="resCategory">-</span></div>
+                        <!-- How it works sidebar -->
+                        <div class="inspection-notes">
+                            <aside class="evidence-guide" aria-labelledby="guideTitle">
+                                <h2 id="guideTitle">How verification works</h2>
+                                <ol class="evidence-steps">
+                                    <li><span class="evidence-icon"><svg class="icon" aria-hidden="true"><use href="#icon-ai"/></svg></span><div><h3>AI detection</h3><p>Scan for AI-generation signals across metadata, pixels, and codec data.</p></div></li>
+                                    <li><span class="evidence-icon"><svg class="icon" aria-hidden="true"><use href="#icon-logic"/></svg></span><div><h3>Inspect metadata</h3><p>Check the file type, size, and available properties.</p></div></li>
+                                    <li><span class="evidence-icon"><svg class="icon" aria-hidden="true"><use href="#icon-hash"/></svg></span><div><h3>Compare fingerprints</h3><p>Match the SHA-256 hash against a registered original.</p></div></li>
+                                    <li><span class="evidence-icon"><svg class="icon" aria-hidden="true"><use href="#icon-network"/></svg></span><div><h3>Observe submissions</h3><p>See which browser profiles submitted the same file.</p></div></li>
+                                </ol>
+                            </aside>
+                            <aside class="baseline-note">
+                                <svg class="icon" aria-hidden="true"><use href="#icon-info"/></svg>
+                                <div><h3>Checking a file for the first time?</h3><p>Register a trusted original, then verify later copies under the same filename.</p></div>
+                            </aside>
                         </div>
                     </div>
 
-                    <!-- Logic Analysis -->
-                    <div class="result-card">
-                        <div class="result-card-header">
-                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
-                            </svg>
-                            <h3>Propositional Logic</h3>
+                    <!-- Pipeline steps -->
+                    <div class="pipeline-section panel" id="pipelineSection" hidden aria-labelledby="pipelineTitle" aria-live="polite">
+                        <div class="panel-heading"><h2 id="pipelineTitle">Verification pipeline</h2><span class="subtle" id="pipelineStatus">Waiting for a file</span></div>
+                        <ol class="pipeline-steps">
+                            <li class="pipeline-step" id="step1"><span class="step-number">1</span><div class="step-content"><h3>Metadata</h3><p>Read file properties</p></div><span class="step-status sr-only">Pending</span></li>
+                            <li class="pipeline-step" id="step2"><span class="step-number">2</span><div class="step-content"><h3>Logic</h3><p>Validate P ∧ Q ∧ R</p></div><span class="step-status sr-only">Pending</span></li>
+                            <li class="pipeline-step" id="step3"><span class="step-number">3</span><div class="step-content"><h3>SHA-256</h3><p>Compute fingerprint</p></div><span class="step-status sr-only">Pending</span></li>
+                            <li class="pipeline-step" id="step4"><span class="step-number">4</span><div class="step-content"><h3>Comparison</h3><p>Check the original</p></div><span class="step-status sr-only">Pending</span></li>
+                            <li class="pipeline-step" id="step5"><span class="step-number">5</span><div class="step-content"><h3>AI Scan</h3><p>AI-generation signals</p></div><span class="step-status sr-only">Pending</span></li>
+                            <li class="pipeline-step" id="step6"><span class="step-number">6</span><div class="step-content"><h3>Verdict</h3><p>Review the evidence</p></div><span class="step-status sr-only">Pending</span></li>
+                        </ol>
+                    </div>
+
+                    <!-- Results -->
+                    <div class="results-section" id="resultsSection" hidden aria-labelledby="resultsTitle" tabindex="-1">
+                        <div class="section-heading">
+                            <div>
+                                <h2 id="resultsTitle">Analysis results</h2>
+                                <span class="subtle mono" id="resultTimestamp"></span>
+                            </div>
+                            <div class="report-actions" id="reportActions" hidden>
+                                <a class="btn btn-secondary btn-sm" id="btnDownloadTxt" href="#" download>Export TXT</a>
+                                <a class="btn btn-secondary btn-sm" id="btnDownloadJson" href="#" download>Export JSON</a>
+                            </div>
                         </div>
-                        <div class="result-card-body">
-                            <div class="result-row"><span>P (Valid Type)</span><span id="resP" class="badge">-</span></div>
-                            <div class="result-row"><span>Q (Valid Size)</span><span id="resQ" class="badge">-</span></div>
-                            <div class="result-row"><span>R (Metadata OK)</span><span id="resR" class="badge">-</span></div>
-                            <div class="result-row result-row-highlight"><span>P AND Q AND R</span><span id="resLogic" class="badge">-</span></div>
+
+                        <!-- Verdict banner -->
+                        <div class="verdict-banner" id="verdictBanner" role="status">
+                            <span class="verdict-icon" id="verdictIcon"></span>
+                            <div class="verdict-text"><h3 id="verdictTitle"></h3><p id="verdictDesc"></p></div>
+                        </div>
+
+                        <div class="result-cards">
+                            <!-- File info -->
+                            <div class="result-card">
+                                <div class="result-card-header"><svg class="icon" aria-hidden="true"><use href="#icon-file"/></svg><h3>File information</h3></div>
+                                <dl class="result-card-body">
+                                    <div class="result-row"><dt>Filename</dt><dd id="resFilename">—</dd></div>
+                                    <div class="result-row"><dt>Type</dt><dd id="resType">—</dd></div>
+                                    <div class="result-row"><dt>Size</dt><dd id="resSize">—</dd></div>
+                                    <div class="result-row"><dt>Category</dt><dd id="resCategory">—</dd></div>
+                                </dl>
+                            </div>
+
+                            <!-- AI Detection card — most prominent -->
+                            <div class="result-card result-card-ai" id="aiCard">
+                                <div class="result-card-header">
+                                    <svg class="icon" aria-hidden="true"><use href="#icon-bot"/></svg>
+                                    <h3>AI content detection</h3>
+                                    <span class="subtle mono" id="aiMediaType"></span>
+                                </div>
+                                <dl class="result-card-body">
+                                    <div class="result-row result-row-highlight">
+                                        <dt>AI probability</dt>
+                                        <dd id="aiScoreCell">
+                                            <div class="ai-score-bar-wrap">
+                                                <div class="ai-score-bar" id="aiScoreBar"></div>
+                                            </div>
+                                            <span id="aiScoreNum" class="mono">—</span>
+                                        </dd>
+                                    </div>
+                                    <div class="result-row result-row-highlight">
+                                        <dt>Verdict</dt>
+                                        <dd id="aiVerdict" class="badge">—</dd>
+                                    </div>
+                                    <div class="result-row">
+                                        <dt>Confidence</dt>
+                                        <dd id="aiConfidence">—</dd>
+                                    </div>
+                                    <div class="result-row" id="aiSignaturesRow" hidden>
+                                        <dt>AI signatures found</dt>
+                                        <dd id="aiSignatures" class="badge badge-false"></dd>
+                                    </div>
+                                    <div class="result-row" id="aiNotSupportedRow" hidden>
+                                        <dt>Note</dt>
+                                        <dd>AI detection is available for images and videos only</dd>
+                                    </div>
+                                </dl>
+                                <!-- Signal breakdown -->
+                                <details class="ai-signals-details" id="aiSignalsDetails" hidden>
+                                    <summary>Detection signal breakdown</summary>
+                                    <dl class="ai-signals-list" id="aiSignalsList"></dl>
+                                </details>
+                                <!-- Frame scores (video) -->
+                                <div class="frame-scores-wrap" id="frameScoresWrap" hidden>
+                                    <span class="frame-scores-label">Frame scores:</span>
+                                    <div class="frame-scores" id="frameScores"></div>
+                                </div>
+                                <p class="ai-disclaimer">Heuristic forensic score based on metadata, noise floor, ELA, FFT, and frame/face consistency.</p>
+                            </div>
+
+                            <!-- Propositional logic -->
+                            <div class="result-card">
+                                <div class="result-card-header"><svg class="icon" aria-hidden="true"><use href="#icon-logic"/></svg><h3>Propositional logic</h3></div>
+                                <dl class="result-card-body">
+                                    <div class="result-row"><dt>P · Valid type</dt><dd id="resP" class="badge">—</dd></div>
+                                    <div class="result-row"><dt>Q · Valid size</dt><dd id="resQ" class="badge">—</dd></div>
+                                    <div class="result-row"><dt>R · Metadata available</dt><dd id="resR" class="badge">—</dd></div>
+                                    <div class="result-row result-row-highlight"><dt>P ∧ Q ∧ R</dt><dd id="resLogic" class="badge">—</dd></div>
+                                </dl>
+                            </div>
+
+                            <!-- SHA-256 -->
+                            <div class="result-card hash-card">
+                                <div class="result-card-header"><svg class="icon" aria-hidden="true"><use href="#icon-hash"/></svg><h3>SHA-256 fingerprint</h3><span class="subtle mono">256 bit / 64 hex</span></div>
+                                <dl class="result-card-body">
+                                    <div class="result-row hash-row"><dt>Current file</dt><dd><code id="resHashCurrent">—</code></dd></div>
+                                    <div class="result-row hash-row"><dt>Registered original</dt><dd><code id="resHashOriginal">—</code></dd></div>
+                                    <div class="result-row result-row-highlight"><dt>Comparison</dt><dd id="resHashMatch" class="badge">—</dd></div>
+                                </dl>
+                            </div>
+
+                            <!-- Network analysis -->
+                            <div class="result-card" id="graphCard">
+                                <div class="result-card-header"><svg class="icon" aria-hidden="true"><use href="#icon-network"/></svg><h3>Network analysis</h3></div>
+                                <dl class="result-card-body">
+                                    <div class="result-row"><dt>Browsers</dt><dd id="resUsers">—</dd></div>
+                                    <div class="result-row"><dt>Uploads</dt><dd id="resConnections">—</dd></div>
+                                    <div class="result-row result-row-highlight"><dt>First seen</dt><dd id="resPatientZero" class="badge badge-info">—</dd></div>
+                                </dl>
+                            </div>
                         </div>
                     </div>
+                </section>
 
-                    <!-- Hash Analysis -->
-                    <div class="result-card">
-                        <div class="result-card-header">
-                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <line x1="4" y1="9" x2="20" y2="9"/>
-                                <line x1="4" y1="15" x2="20" y2="15"/>
-                                <line x1="10" y1="3" x2="8" y2="21"/>
-                                <line x1="16" y1="3" x2="14" y2="21"/>
-                            </svg>
-                            <h3>SHA-256 Hash</h3>
-                        </div>
-                        <div class="result-card-body">
-                            <div class="result-row hash-row"><span>Current</span><code id="resHashCurrent">-</code></div>
-                            <div class="result-row hash-row"><span>Original</span><code id="resHashOriginal">-</code></div>
-                            <div class="result-row result-row-highlight"><span>Match</span><span id="resHashMatch" class="badge">-</span></div>
-                        </div>
+                <!-- ═══════════════════════════════════════ NETWORK ══════════════════════════════════════ -->
+                <section id="section-network" class="section" hidden aria-labelledby="networkTitle">
+                    <div class="page-heading">
+                        <div><h1 id="networkTitle">Upload network</h1><p class="page-description">Each node represents a browser profile that submitted these exact file contents. Positions show connections to the file.</p></div>
+                        <span class="heading-note mono">G = (V, E)</span>
                     </div>
-
-                    <!-- Graph Analysis -->
-                    <div class="result-card" id="graphCard">
-                        <div class="result-card-header">
-                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <circle cx="18" cy="5" r="3"/>
-                                <circle cx="6" cy="12" r="3"/>
-                                <circle cx="18" cy="19" r="3"/>
-                                <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/>
-                                <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
-                            </svg>
-                            <h3>Network Analysis</h3>
+                    <div class="network-stats" id="networkStats">
+                        <div class="stat-card"><span class="stat-label">Observed browsers</span><span class="stat-value" id="statUsers">—</span><span class="stat-caption">Distinct profiles for this file</span></div>
+                        <div class="stat-card"><span class="stat-label">Uploads</span><span class="stat-value" id="statConnections">—</span><span class="stat-caption">Completed submissions</span></div>
+                        <div class="stat-card stat-card-highlight"><span class="stat-label">First seen</span><span class="stat-value" id="statPatientZero">—</span><span class="stat-caption">Earliest observed upload</span></div>
+                    </div>
+                    <div class="network-layout">
+                        <div class="panel network-graph" id="networkGraph">
+                            <div class="panel-heading"><h2>Upload network</h2><span class="subtle mono">File and browsers</span></div>
+                            <p class="graph-message" id="graphMessage" role="status">Loading network data</p>
+                            <div id="activityGraph" class="activity-graph" hidden>
+                                <strong id="activityFile"></strong>
+                                <ul id="activityNodes"></ul>
+                            </div>
                         </div>
-                        <div class="result-card-body">
-                            <div class="result-row"><span>Users</span><span id="resUsers">-</span></div>
-                            <div class="result-row"><span>Connections</span><span id="resConnections">-</span></div>
-                            <div class="result-row result-row-highlight"><span>Patient Zero</span><span id="resPatientZero" class="badge badge-warning">-</span></div>
+                        <div class="panel propagation-panel">
+                            <div class="panel-heading"><h2>Observed activity</h2></div>
+                            <div class="propagation-paths" id="propagationPaths"></div>
                         </div>
                     </div>
-                </div>
-            </div>
-        </section>
+                </section>
 
-        <!-- NETWORK Section -->
-        <section id="section-network" class="section">
-            <h2 class="section-title">Propagation Network</h2>
-            <p class="section-desc">File-sharing graph analysis using Graph Theory to identify Patient Zero</p>
-            <div class="network-container">
-                <div class="network-stats" id="networkStats">
-                    <div class="stat-card">
-                        <span class="stat-value" id="statUsers">-</span>
-                        <span class="stat-label">Total Users</span>
+                <!-- ═══════════════════════════════════════ ABOUT ════════════════════════════════════════ -->
+                <section id="section-about" class="section" hidden aria-labelledby="aboutTitle">
+                    <div class="page-heading">
+                        <div><h1 id="aboutTitle">How it works</h1><p class="page-description">Discrete mathematics + signal analysis behind deepfake & AI content detection</p></div>
                     </div>
-                    <div class="stat-card">
-                        <span class="stat-value" id="statConnections">-</span>
-                        <span class="stat-label">Connections</span>
+                    <div class="about-cards">
+                        <article class="about-card">
+                            <svg class="icon" aria-hidden="true"><use href="#icon-bot"/></svg>
+                            <h2>AI content detection</h2>
+                            <p>Multi-signal heuristic analysis detects AI-generated images and videos without an external ML model.</p>
+                            <ul>
+                                <li><code>EXIF</code><span>Missing camera metadata</span></li>
+                                <li><code>ELA</code><span>Error-level analysis</span></li>
+                                <li><code>Noise</code><span>Noise floor uniformity</span></li>
+                                <li><code>FFT</code><span>Frequency-domain artefacts</span></li>
+                                <li><code>Codec</code><span>AI tool signatures in container</span></li>
+                                <li><code>Frames</code><span>Frame-by-frame AI scoring (video)</span></li>
+                            </ul>
+                            <div class="about-formula">score 0–100 → AI_GENERATED / LIKELY_AI / UNCERTAIN / REAL</div>
+                        </article>
+                        <article class="about-card">
+                            <svg class="icon" aria-hidden="true"><use href="#icon-logic"/></svg>
+                            <h2>Propositional logic</h2>
+                            <p>Three propositions validate the file metadata</p>
+                            <ul>
+                                <li><code>P</code><span>File type is valid</span></li>
+                                <li><code>Q</code><span>File size is within limits</span></li>
+                                <li><code>R</code><span>Metadata is available</span></li>
+                            </ul>
+                            <div class="about-formula">P ∧ Q ∧ R = Pass</div>
+                        </article>
+                        <article class="about-card">
+                            <svg class="icon" aria-hidden="true"><use href="#icon-hash"/></svg>
+                            <h2>Modular arithmetic</h2>
+                            <p>SHA-256 uses arithmetic mod 2<sup>32</sup> to create a 256-bit fingerprint. Even a one-bit change produces a completely different hash.</p>
+                            <div class="about-formula">H(file) = 64 hex characters</div>
+                        </article>
+                        <article class="about-card">
+                            <svg class="icon" aria-hidden="true"><use href="#icon-network"/></svg>
+                            <h2>Graph theory</h2>
+                            <p>Each browser profile connects to every file fingerprint it submits. Repeated submissions increase its upload count.</p>
+                            <div class="about-formula">Browser → File fingerprint</div>
+                        </article>
                     </div>
-                    <div class="stat-card stat-card-highlight">
-                        <span class="stat-value" id="statPatientZero">-</span>
-                        <span class="stat-label">Patient Zero</span>
+                    <div class="workflow-section panel">
+                        <div class="panel-heading"><h2>Detection workflow</h2><span class="subtle">From file to verdict</span></div>
+                        <ol class="workflow-steps">
+                            <li>Upload file</li>
+                            <li>Magic-byte validation</li>
+                            <li>Check metadata (P ∧ Q ∧ R)</li>
+                            <li>Compute SHA-256 hash</li>
+                            <li>Compare against stored hash</li>
+                            <li>AI-generation signal analysis</li>
+                            <li>Frame-level scan (video)</li>
+                            <li>Determine final verdict</li>
+                            <li>Log to sharing network</li>
+                            <li>Generate report</li>
+                        </ol>
                     </div>
-                </div>
-                <div class="network-graph" id="networkGraph">
-                    <canvas id="graphCanvas" width="800" height="500"></canvas>
-                </div>
-                <div class="propagation-paths" id="propagationPaths"></div>
-            </div>
-        </section>
+                </section>
 
-        <!-- ABOUT Section -->
-        <section id="section-about" class="section">
-            <h2 class="section-title">How It Works</h2>
-            <p class="section-desc">Three Discrete Mathematics concepts power this detection pipeline</p>
-            <div class="about-cards">
-                <div class="about-card">
-                    <div class="about-number">1</div>
-                    <div class="about-icon about-icon-logic">
-                        <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
-                        </svg>
-                    </div>
-                    <h3>Propositional Logic</h3>
-                    <p>Three propositions validate the file metadata:</p>
-                    <ul>
-                        <li><strong>P</strong> = File type is valid</li>
-                        <li><strong>Q</strong> = File size is within limits</li>
-                        <li><strong>R</strong> = Metadata is available</li>
-                    </ul>
-                    <div class="about-formula">P AND Q AND R = PASS</div>
-                </div>
-                <div class="about-card">
-                    <div class="about-number">2</div>
-                    <div class="about-icon about-icon-hash">
-                        <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                            <line x1="4" y1="9" x2="20" y2="9"/>
-                            <line x1="4" y1="15" x2="20" y2="15"/>
-                            <line x1="10" y1="3" x2="8" y2="21"/>
-                            <line x1="16" y1="3" x2="14" y2="21"/>
-                        </svg>
-                    </div>
-                    <h3>Modular Arithmetic</h3>
-                    <p>SHA-256 uses arithmetic mod 2<sup>32</sup> to create a unique 256-bit fingerprint. Even a 1-bit change produces a completely different hash.</p>
-                    <div class="about-formula">H(file) = 64-char hex digest</div>
-                </div>
-                <div class="about-card">
-                    <div class="about-number">3</div>
-                    <div class="about-icon about-icon-graph">
-                        <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                            <circle cx="18" cy="5" r="3"/>
-                            <circle cx="6" cy="12" r="3"/>
-                            <circle cx="18" cy="19" r="3"/>
-                            <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/>
-                            <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
-                        </svg>
-                    </div>
-                    <h3>Graph Theory</h3>
-                    <p>Models the sharing network as a directed graph G=(V,E). BFS traversal traces propagation paths to find the original source.</p>
-                    <div class="about-formula">Patient Zero: deg<sup>-</sup>(v)=0, deg<sup>+</sup>(v)>0</div>
-                </div>
-            </div>
-
-            <!-- Workflow Visualization -->
-            <div class="workflow-section">
-                <h2 class="section-title" style="margin-top: 3rem;">Detection Workflow</h2>
-                <div class="workflow-steps">
-                    <div class="wf-step"><span class="wf-num">1</span>Upload File</div>
-                    <div class="wf-arrow">&#8594;</div>
-                    <div class="wf-step"><span class="wf-num">2</span>Metadata Check</div>
-                    <div class="wf-arrow">&#8594;</div>
-                    <div class="wf-step"><span class="wf-num">3</span>SHA-256 Hash</div>
-                    <div class="wf-arrow">&#8594;</div>
-                    <div class="wf-step"><span class="wf-num">4</span>Compare Hash</div>
-                    <div class="wf-arrow">&#8594;</div>
-                    <div class="wf-step"><span class="wf-num">5</span>Verdict</div>
-                </div>
-                <div class="workflow-steps" style="margin-top:1rem;">
-                    <div class="wf-step"><span class="wf-num">6</span>Build Graph</div>
-                    <div class="wf-arrow">&#8594;</div>
-                    <div class="wf-step"><span class="wf-num">7</span>Analyze Network</div>
-                    <div class="wf-arrow">&#8594;</div>
-                    <div class="wf-step"><span class="wf-num">8</span>Find Patient Zero</div>
-                    <div class="wf-arrow">&#8594;</div>
-                    <div class="wf-step"><span class="wf-num">9</span>Final Report</div>
-                </div>
-            </div>
-        </section>
-
-    </main>
-
-    <!-- Loading Overlay -->
-    <div class="loading-overlay" id="loadingOverlay" style="display:none;">
-        <div class="loading-spinner"></div>
-        <p>Analyzing file...</p>
+                <footer class="workspace-footer">
+                    <span>DeepFake Detector <span class="footer-version">v2.0</span></span>
+                    <span>File integrity · AI detection · Sharing network analysis</span>
+                </footer>
+            </main>
+        </div>
     </div>
-
-    <script src="/static/js/app.js"></script>
 </body>
 </html>

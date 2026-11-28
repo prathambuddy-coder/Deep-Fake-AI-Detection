@@ -1,267 +1,627 @@
 """
 app.py
 ------
-DEEPFAKE AI DETECTION — Flask Web Application
+DEEPFAKE & AI CONTENT DETECTION — Flask Web Application (Production-Ready)
 
-Premium web-based GUI for the deepfake detection pipeline.
-Supports three file categories: Images, Videos, and Text.
+Deployment-hardened Flask server with:
+  - Secure file upload (safe filenames, extension whitelist, magic-byte validation)
+  - AI-generated & deepfake content detection for images AND videos
+  - Rate limiting (bounded in-process token bucket per IP)
+  - Automatic upload cleanup & report retention pruning
+  - JSON error responses for all HTTP error codes
+  - Security headers on every response (CSP, X-Frame-Options, nosniff, etc.)
+  - Environment configuration via .env / os.environ + ProxyFix support
+  - WSGI compatible (Gunicorn on Linux/Docker, Waitress on Windows)
 
-Run with:
+Run in development:
     python app.py
-Then open: http://localhost:5000
+
+Run in production (Linux / Docker):
+    gunicorn -c gunicorn_config.py app:app
+
+Run in production (Windows):
+    waitress-serve --host=0.0.0.0 --port=5000 app:app
 """
 
 import sys
 import os
-import json
+import csv
+import re
+import time
+import uuid
+import sqlite3
+import secrets
+import hashlib
+import threading
+from contextlib import closing
 from datetime import datetime
 
-# Ensure project root is in Python path
+# ---------------------------------------------------------------------------
+# Project root & .env loading
+# ---------------------------------------------------------------------------
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, PROJECT_ROOT)
 
-from flask import Flask, render_template, request, jsonify, send_from_directory
+try:
+    from dotenv import load_dotenv
+    load_dotenv(os.path.join(PROJECT_ROOT, ".env"))
+except ImportError:
+    pass
+
+from flask import (
+    Flask, render_template, request, jsonify,
+    send_from_directory, make_response,
+)
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from modules.logic.metadata import get_file_metadata
-from modules.logic.rules import apply_rules
+from modules.logic.rules import apply_rules, MAX_FILE_SIZE_BYTES
 from modules.hashing.hashing import generate_hash, store_hash, verify_file
-from modules.graph.graph_analysis import analyze_network
 from modules.report.report_generator import generate_report, determine_final_verdict
+from modules.ai_detection.detector import detect_ai_content
 
+# ---------------------------------------------------------------------------
+# App & configuration
+# ---------------------------------------------------------------------------
 app = Flask(__name__)
 
-# Configuration
-UPLOAD_FOLDER = os.path.join(PROJECT_ROOT, "uploads")
-HASH_STORE = os.path.join(PROJECT_ROOT, "data", "hash_database.csv")
-NETWORK_CSV = os.path.join(PROJECT_ROOT, "data", "sharing_network.csv")
-OUTPUTS_DIR = os.path.join(PROJECT_ROOT, "outputs")
+# Support reverse proxies (Render, Railway, Nginx, Cloudflare) cleanly
+_proxy_hops = int(os.environ.get("TRUST_PROXY", "1"))
+if _proxy_hops > 0:
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=_proxy_hops, x_proto=_proxy_hops, x_host=_proxy_hops)
+
+app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
+app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("MAX_CONTENT_LENGTH", MAX_FILE_SIZE_BYTES))
+
+UPLOAD_FOLDER = os.environ.get("UPLOAD_FOLDER", os.path.join(PROJECT_ROOT, "uploads"))
+HASH_STORE    = os.path.join(PROJECT_ROOT, "data", "hash_database.csv")
+OUTPUTS_DIR   = os.path.join(PROJECT_ROOT, "outputs")
+ACTIVITY_DB   = os.path.join(PROJECT_ROOT, "data", "upload_activity.sqlite3")
 
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 os.makedirs(OUTPUTS_DIR, exist_ok=True)
+os.makedirs(os.path.dirname(HASH_STORE), exist_ok=True)
 
 app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
-app.config["MAX_CONTENT_LENGTH"] = 500 * 1024 * 1024  # 500 MB max
+app.config["ACTIVITY_DB"]   = ACTIVITY_DB
+app.config["HASH_STORE"]    = HASH_STORE
+app.config["OUTPUTS_DIR"]   = OUTPUTS_DIR
+
+REPORT_RETENTION_SECONDS = int(os.environ.get("REPORT_RETENTION_SECONDS", 24 * 3600))
+
+# ---------------------------------------------------------------------------
+# Allowed extensions & magic bytes (whitelist)
+# ---------------------------------------------------------------------------
+ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp"}
+ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".flv", ".wmv"}
+ALLOWED_TEXT_EXTENSIONS  = {".txt", ".doc", ".docx", ".pdf", ".csv", ".json", ".md", ".rtf"}
+ALL_ALLOWED_EXTENSIONS   = ALLOWED_IMAGE_EXTENSIONS | ALLOWED_VIDEO_EXTENSIONS | ALLOWED_TEXT_EXTENSIONS
+
+MAGIC_BYTES: dict = {
+    ".jpg":  [(0, b"\xff\xd8\xff")],
+    ".jpeg": [(0, b"\xff\xd8\xff")],
+    ".png":  [(0, b"\x89PNG\r\n\x1a\n")],
+    ".gif":  [(0, b"GIF87a"), (0, b"GIF89a")],
+    ".webp": [(0, b"RIFF"), (8, b"WEBP")],
+    ".bmp":  [(0, b"BM")],
+    ".mp4":  [(4, b"ftyp")],
+    ".mov":  [(4, b"ftyp"), (4, b"moov")],
+    ".mkv":  [(0, b"\x1a\x45\xdf\xa3")],
+    ".webm": [(0, b"\x1a\x45\xdf\xa3")],
+    ".avi":  [(0, b"RIFF")],
+    ".flv":  [(0, b"FLV")],
+    ".wmv":  [(0, b"\x30\x26\xb2\x75")],
+    ".pdf":  [(0, b"%PDF")],
+}
+
+# ---------------------------------------------------------------------------
+# Rate limiting — bounded in-process token bucket per IP
+# ---------------------------------------------------------------------------
+_rate_lock = threading.Lock()
+_rate_store: dict[str, dict] = {}
+
+RATE_LIMIT_MAX_TOKENS  = int(os.environ.get("RATE_LIMIT_MAX_TOKENS", 20))
+RATE_LIMIT_REFILL_RATE = int(os.environ.get("RATE_LIMIT_REFILL_RATE", 10))
+RATE_LIMIT_WINDOW_SECS = 60
+_RATE_STORE_MAX_ENTRIES = 1000
+
+
+def _check_rate_limit(ip: str) -> bool:
+    """Return True if the request is allowed, False if rate-limited."""
+    now = time.monotonic()
+    with _rate_lock:
+        if len(_rate_store) > _RATE_STORE_MAX_ENTRIES:
+            cutoff = now - (RATE_LIMIT_WINDOW_SECS * 5)
+            stale = [k for k, v in _rate_store.items() if v["last"] < cutoff]
+            for k in stale:
+                del _rate_store[k]
+
+        entry = _rate_store.get(ip)
+        if entry is None:
+            _rate_store[ip] = {"tokens": RATE_LIMIT_MAX_TOKENS - 1, "last": now}
+            return True
+        elapsed = now - entry["last"]
+        refilled = elapsed / RATE_LIMIT_WINDOW_SECS * RATE_LIMIT_REFILL_RATE
+        entry["tokens"] = min(RATE_LIMIT_MAX_TOKENS, entry["tokens"] + refilled)
+        entry["last"] = now
+        if entry["tokens"] < 1:
+            return False
+        entry["tokens"] -= 1
+        return True
+
+
+# ---------------------------------------------------------------------------
+# Security helpers
+# ---------------------------------------------------------------------------
+
+def _safe_filename(filename: str) -> str:
+    """Produce a collision-free, traversal-safe storage filename."""
+    filename = os.path.basename(filename)
+    filename = re.sub(r"[^\w.\-]", "_", filename).lstrip(".")
+    stem, ext = os.path.splitext(filename)
+    return f"{uuid.uuid4().hex}_{stem[:64]}{ext}"
+
+
+def _clean_display_name(filename: str) -> str:
+    """Sanitise user-provided filename for display and CSV/ID storage."""
+    base = os.path.basename(filename or "").strip()
+    base = re.sub(r"[\x00-\x1f\x7f]", "", base)
+    # Prevent CSV formula injection when stored in hash_database.csv
+    if base.startswith(("=", "+", "-", "@")):
+        base = "_" + base
+    return base[:180] or "uploaded_file"
+
+
+def _validate_magic_bytes(file_path: str, ext: str) -> bool:
+    """Confirm leading file bytes match declared extension (skip for 0-byte so rules.py flags it)."""
+    if os.path.getsize(file_path) == 0:
+        return True
+    checks = MAGIC_BYTES.get(ext)
+    if not checks:
+        return True
+    try:
+        with open(file_path, "rb") as f:
+            header = f.read(32)
+        return any(header[offset: offset + len(magic)] == magic for offset, magic in checks)
+    except OSError:
+        return False
+
+
+def _prune_old_reports():
+    """Remove generated report_* files older than REPORT_RETENTION_SECONDS."""
+    try:
+        out_dir = app.config["OUTPUTS_DIR"]
+        cutoff = time.time() - REPORT_RETENTION_SECONDS
+        for name in os.listdir(out_dir):
+            if name.startswith("report_") and (name.endswith(".txt") or name.endswith(".json")):
+                full = os.path.join(out_dir, name)
+                if os.path.isfile(full) and os.path.getmtime(full) < cutoff:
+                    os.remove(full)
+    except OSError:
+        pass
+
+
+def _add_security_headers(response):
+    """Attach security headers to every HTTP response."""
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"]        = "DENY"
+    response.headers["X-XSS-Protection"]       = "1; mode=block"
+    response.headers["Referrer-Policy"]        = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"]     = "camera=(), microphone=(), geolocation=()"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; "
+        "script-src 'self'; "
+        "style-src 'self' https://fonts.googleapis.com; "
+        "font-src 'self' https://fonts.gstatic.com; "
+        "img-src 'self' data: blob:; "
+        "media-src 'self' blob:; "
+        "connect-src 'self';"
+    )
+    return response
+
+
+app.after_request(_add_security_headers)
+
+
+# ---------------------------------------------------------------------------
+# Browser-identity / upload-activity helpers
+# ---------------------------------------------------------------------------
+
+def _browser_key() -> str:
+    key = request.cookies.get("analysis_browser", "")
+    return key if re.fullmatch(r"[a-f0-9]{64}", key) else secrets.token_hex(32)
+
+
+def _remember_browser(response, key: str):
+    response.set_cookie(
+        "analysis_browser", key,
+        httponly=True, samesite="Strict",
+        secure=request.is_secure,
+        max_age=365 * 86400,
+    )
+    return response
+
+
+def _ensure_activity_db():
+    """Create the SQLite schema and enable WAL mode for concurrency."""
+    with closing(sqlite3.connect(app.config["ACTIVITY_DB"], timeout=10)) as db:
+        with db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("""CREATE TABLE IF NOT EXISTS sightings (
+                digest     TEXT NOT NULL,
+                browser    TEXT NOT NULL,
+                uploads    INTEGER NOT NULL DEFAULT 1,
+                first_seen TEXT NOT NULL,
+                last_seen  TEXT NOT NULL,
+                PRIMARY KEY (digest, browser)
+            )""")
+
+
+def _upload_activity(digest: str, key: str | None = None) -> dict:
+    _ensure_activity_db()
+    with closing(sqlite3.connect(app.config["ACTIVITY_DB"], timeout=10)) as db, db:
+        if key and re.fullmatch(r"[a-f0-9]{64}", digest):
+            browser = hashlib.sha256((digest + key).encode()).hexdigest()
+            now     = datetime.now().astimezone().isoformat()
+            db.execute(
+                """INSERT INTO sightings(digest, browser, uploads, first_seen, last_seen)
+                   VALUES (?, ?, 1, ?, ?)
+                   ON CONFLICT(digest, browser) DO UPDATE SET
+                       uploads   = uploads + 1,
+                       last_seen = excluded.last_seen""",
+                (digest, browser, now, now),
+            )
+        rows = db.execute(
+            """SELECT uploads, first_seen, last_seen FROM sightings
+               WHERE digest = ? ORDER BY first_seen, rowid""",
+            (digest,),
+        ).fetchall()
+
+    browsers = [
+        {"label": f"Browser {i}", "uploads": n, "first_seen": f, "last_seen": l}
+        for i, (n, f, l) in enumerate(rows, 1)
+    ]
+    return {
+        "browsers":       browsers,
+        "total_browsers": len(rows),
+        "total_uploads":  sum(r[0] for r in rows),
+        "fingerprint":    digest,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Error handlers — always return JSON
+# ---------------------------------------------------------------------------
+
+def _json_error(message: str, status: int):
+    return jsonify({"error": message, "status": status}), status
+
+
+@app.errorhandler(400)
+def bad_request(e):
+    return _json_error("Bad request", 400)
+
+
+@app.errorhandler(404)
+def not_found(e):
+    return _json_error("Resource not found", 404)
+
+
+@app.errorhandler(405)
+def method_not_allowed(e):
+    return _json_error("Method not allowed", 405)
+
+
+@app.errorhandler(413)
+def request_entity_too_large(e):
+    return _json_error(
+        f"File too large. Maximum size is {app.config['MAX_CONTENT_LENGTH'] // (1024 * 1024)} MB.",
+        413,
+    )
+
+
+@app.errorhandler(429)
+def too_many_requests(e):
+    return _json_error("Too many requests. Please wait a moment and try again.", 429)
+
+
+@app.errorhandler(500)
+def internal_error(e):
+    return _json_error("Internal server error. Please try again.", 500)
+
+
+# ---------------------------------------------------------------------------
+# Routes
+# ---------------------------------------------------------------------------
+
+def _asset_version() -> str:
+    """Return a cache-busting version token derived from static asset mtimes."""
+    mtimes = []
+    for rel in ("static/js/app.js", "static/css/style.css"):
+        p = os.path.join(PROJECT_ROOT, rel)
+        try:
+            mtimes.append(str(int(os.path.getmtime(p))))
+        except OSError:
+            pass
+    return "-".join(mtimes) or "1"
 
 
 @app.route("/")
 def index():
-    """Serve the main page."""
-    return render_template("index.html")
+    page = make_response(
+        render_template(
+            "index.html",
+            max_file_bytes=app.config["MAX_CONTENT_LENGTH"],
+            asset_v=_asset_version(),
+        )
+    )
+    page.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return _remember_browser(page, _browser_key())
 
 
 @app.route("/upload", methods=["POST"])
 def upload_file():
     """
-    Handle file upload and run the complete detection pipeline.
-    Accepts: file + action (register / check / auto)
+    Main analysis endpoint.
+
+    Form fields:
+        file     — the uploaded file (required)
+        action   — "register" | "check" | "auto"  (default: "auto")
+        category — "image" | "video" | "text" | "auto"  (default: "auto")
     """
+    client_ip = request.remote_addr or "unknown"
+    if not _check_rate_limit(client_ip):
+        return _json_error("Rate limit exceeded. Please wait before uploading again.", 429)
+
     if "file" not in request.files:
-        return jsonify({"error": "No file provided"}), 400
+        return _json_error("No file provided", 400)
 
     file = request.files["file"]
-    if file.filename == "":
-        return jsonify({"error": "No file selected"}), 400
+    if not file or not file.filename:
+        return _json_error("No file selected", 400)
 
-    action = request.form.get("action", "auto")
+    action   = request.form.get("action",   "auto")
     category = request.form.get("category", "auto")
 
-    # Save the uploaded file
-    filename = file.filename
-    file_path = os.path.join(UPLOAD_FOLDER, filename)
-    file.save(file_path)
+    if action not in {"register", "check", "auto"}:
+        return _json_error("Invalid action. Use register, check, or auto.", 400)
 
-    # Step 1: Extract metadata
-    metadata = get_file_metadata(file_path)
+    if category not in {"image", "video", "text", "auto"}:
+        return _json_error("Invalid category. Use image, video, text, or auto.", 400)
 
-    # Override category if user specified
-    if category != "auto" and metadata["exists"]:
-        metadata["file_type"] = category
+    display_name = _clean_display_name(file.filename)
+    original_ext = os.path.splitext(display_name)[1].lower()
+    if original_ext not in ALL_ALLOWED_EXTENSIONS:
+        return _json_error(
+            f"File type '{original_ext or 'unknown'}' is not supported. "
+            "Allowed: images, videos, text documents.", 400
+        )
 
-    # Step 2: Apply propositional logic rules
-    logic_result = apply_rules(metadata)
+    safe_name = _safe_filename(display_name)
+    file_path = os.path.join(app.config["UPLOAD_FOLDER"], safe_name)
 
-    # Step 3-5: Hash operations
-    file_id = filename
-    if action == "register":
-        h = generate_hash(file_path)
-        store_hash(file_id, h, filename=filename, db_path=HASH_STORE)
-        hash_result = {
-            "filename": filename,
-            "current_hash": h,
-            "original_hash": h,
-            "match": True,
-            "verdict": "Registered",
-        }
-    elif action == "check":
-        res = verify_file(file_path, file_id, db_path=HASH_STORE)
-        verdict = res["status"] if res["status"] != "NO_RECORD" else "Unknown"
-        if verdict == "AUTHENTIC": verdict = "Match"
-        if verdict == "TAMPERED": verdict = "Tampered"
-        hash_result = {
-            "filename": filename,
-            "current_hash": res["current_hash"],
-            "original_hash": res["stored_hash"],
-            "match": res["hash_match"],
-            "verdict": verdict,
-        }
-    else:  # auto — register if unknown, check if known
-        res = verify_file(file_path, file_id, db_path=HASH_STORE)
-        if res["status"] == "NO_RECORD":
-            h = res["current_hash"]
-            store_hash(file_id, h, filename=filename, db_path=HASH_STORE)
-            hash_result = {
-                "filename": filename,
-                "current_hash": h,
-                "original_hash": h,
-                "match": True,
-                "verdict": "Registered (first upload)",
-            }
-        else:
-            verdict = "Match" if res["status"] == "AUTHENTIC" else "Tampered"
-            hash_result = {
-                "filename": filename,
-                "current_hash": res["current_hash"],
-                "original_hash": res["stored_hash"],
-                "match": res["hash_match"],
-                "verdict": verdict,
-            }
+    try:
+        file.save(file_path)
+    except OSError as exc:
+        return _json_error(f"Could not save file: {exc}", 500)
 
-    # Step 6-7: Graph analysis
-    graph_result = None
-    if os.path.exists(NETWORK_CSV):
+    try:
+        if not _validate_magic_bytes(file_path, original_ext):
+            return _json_error(
+                "File contents do not match the declared extension. "
+                "The file may be corrupted or misnamed.", 400
+            )
+
+        # Step 1: Metadata
+        metadata = get_file_metadata(file_path)
+        metadata["filename"] = display_name
+
+        if category != "auto" and metadata["exists"]:
+            metadata["file_type"] = category
+
+        # Step 2: Propositional logic rules
+        logic_result = apply_rules(metadata)
+
+        # Step 3: AI-content detection
+        ai_result = detect_ai_content(file_path)
+
+        # Step 4-6: Hash operations
+        hash_result = _run_hash_action(file_path, display_name, action)
+
+        # Upload activity graph
+        key      = _browser_key()
+        activity = _upload_activity(hash_result["current_hash"], key)
+
+        # Final verdict & downloadable report
+        final_verdict = determine_final_verdict(logic_result, hash_result)
+
+        report_txt_url  = None
+        report_json_url = None
         try:
-            graph, graph_result = analyze_network(NETWORK_CSV)
+            _prune_old_reports()
+            report_id   = uuid.uuid4().hex[:16]
+            report_txt  = f"report_{report_id}.txt"
+            report_json = f"report_{report_id}.json"
+            generate_report(
+                file_path=display_name,
+                metadata=metadata,
+                logic_result=logic_result,
+                hash_result=hash_result,
+                upload_activity=activity,
+                save_path=os.path.join(app.config["OUTPUTS_DIR"], report_txt),
+                ai_result=ai_result,
+            )
+            report_txt_url  = f"/outputs/{report_txt}"
+            report_json_url = f"/outputs/{report_json}"
         except Exception:
             pass
 
-    # Step 8-9: Final verdict & report
-    final_verdict = determine_final_verdict(logic_result, hash_result)
-
-    # Build response
-    response = {
-        "success": True,
-        "timestamp": datetime.now().isoformat(),
-        "file": {
-            "name": metadata["filename"],
-            "extension": metadata["extension"],
-            "size": metadata["size"],
-            "type": metadata["file_type"],
-            "exists": metadata["exists"],
-            "category": category if category != "auto" else metadata["file_type"],
-        },
-        "logic": {
-            "P_file_type": logic_result["file_type"],
-            "Q_file_size": logic_result["file_size"],
-            "R_metadata": logic_result["metadata"],
-            "overall": logic_result["overall"],
-            "verdict": logic_result["verdict"],
-        },
-        "hash": {
-            "current": hash_result.get("current_hash", ""),
-            "original": hash_result.get("original_hash", ""),
-            "match": hash_result.get("match", False),
-            "verdict": hash_result.get("verdict", "Unknown"),
-        },
-        "final_verdict": final_verdict,
-        "action_performed": action,
-    }
-
-    # Add graph data if available
-    if graph_result:
-        response["graph"] = {
-            "users": graph_result["number_of_users"],
-            "connections": graph_result["number_of_connections"],
-            "patient_zero": graph_result["possible_sources"],
-            "degree_data": graph_result["degree_data"],
-            "propagation_paths": {
-                k: " -> ".join(v)
-                for k, v in graph_result.get("propagation_paths", {}).items()
+        response_data = {
+            "success":   True,
+            "timestamp": datetime.now().isoformat(),
+            "file": {
+                "name":      display_name,
+                "extension": metadata["extension"],
+                "size":      metadata["size"],
+                "type":      metadata["file_type"],
+                "exists":    metadata["exists"],
+                "category":  category if category != "auto" else metadata["file_type"],
+            },
+            "logic": {
+                "P_file_type": logic_result["file_type"],
+                "Q_file_size": logic_result["file_size"],
+                "R_metadata":  logic_result["metadata"],
+                "overall":     logic_result["overall"],
+                "verdict":     logic_result["verdict"],
+            },
+            "hash": {
+                "current":  hash_result.get("current_hash", ""),
+                "original": hash_result.get("original_hash", ""),
+                "match":    hash_result.get("match", False),
+                "verdict":  hash_result.get("verdict", "Unknown"),
+            },
+            "ai_detection": {
+                "supported":     ai_result.get("supported", False),
+                "media_type":    ai_result.get("media_type", "unsupported"),
+                "score":         ai_result.get("score", 0),
+                "verdict":       ai_result.get("verdict", "NOT_APPLICABLE"),
+                "confidence":    ai_result.get("confidence", "N/A"),
+                "ai_signatures": ai_result.get("ai_signatures", []),
+                "signals":       ai_result.get("signals", {}),
+                "frame_scores":  ai_result.get("frame_scores", []),
+                "error":         ai_result.get("error", ""),
+            },
+            "final_verdict":    final_verdict,
+            "action_performed": action,
+            "graph":            activity,
+            "report": {
+                "txt_url":  report_txt_url,
+                "json_url": report_json_url,
             },
         }
 
-    # Save report
-    try:
-        report_path = os.path.join(OUTPUTS_DIR, "analysis_report.txt")
-        generate_report(
-            file_path=file_path,
-            metadata=metadata,
-            logic_result=logic_result,
-            hash_result=hash_result,
-            graph_result=graph_result,
-            save_path=report_path,
-        )
+        return _remember_browser(jsonify(response_data), key)
+
     except Exception:
-        pass
+        app.logger.exception("Unexpected error during analysis")
+        return _json_error("Analysis failed due to an internal error. Please try again.", 500)
 
-    return jsonify(response)
+    finally:
+        try:
+            if os.path.exists(file_path):
+                os.remove(file_path)
+        except OSError:
+            pass
 
 
-@app.route("/graph-data", methods=["GET"])
+def _run_hash_action(file_path: str, file_id: str, action: str) -> dict:
+    """Execute the requested hash action and return a normalised result dict."""
+    hash_store = app.config["HASH_STORE"]
+    if action == "register":
+        h = generate_hash(file_path)
+        store_hash(file_id, h, filename=file_id, db_path=hash_store)
+        return {
+            "filename":      file_id,
+            "current_hash":  h,
+            "original_hash": h,
+            "match":         True,
+            "verdict":       "Registered",
+        }
+
+    elif action == "check":
+        res     = verify_file(file_path, file_id, db_path=hash_store)
+        verdict = {"AUTHENTIC": "Authentic", "TAMPERED": "Tampered"}.get(res["status"], "Unknown")
+        return {
+            "filename":      file_id,
+            "current_hash":  res["current_hash"],
+            "original_hash": res["stored_hash"],
+            "match":         res["hash_match"],
+            "verdict":       verdict,
+        }
+
+    res = verify_file(file_path, file_id, db_path=hash_store)
+    if res["status"] == "NO_RECORD":
+        h = res["current_hash"]
+        store_hash(file_id, h, filename=file_id, db_path=hash_store)
+        return {
+            "filename":      file_id,
+            "current_hash":  h,
+            "original_hash": h,
+            "match":         True,
+            "verdict":       "Registered (first upload)",
+        }
+    verdict = "Authentic" if res["status"] == "AUTHENTIC" else "Tampered"
+    return {
+        "filename":      file_id,
+        "current_hash":  res["current_hash"],
+        "original_hash": res["stored_hash"],
+        "match":         res["hash_match"],
+        "verdict":       verdict,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Supplementary endpoints
+# ---------------------------------------------------------------------------
+
+@app.get("/graph-data")
 def get_graph_data():
-    """Return graph analysis data for visualization."""
-    if not os.path.exists(NETWORK_CSV):
-        return jsonify({"error": "No network data found"}), 404
-
-    try:
-        graph, result = analyze_network(NETWORK_CSV)
-
-        nodes = []
-        for node in graph.nodes():
-            nodes.append({
-                "id": node,
-                "in_degree": graph.in_degree(node),
-                "out_degree": graph.out_degree(node),
-                "is_source": graph.in_degree(node) == 0 and graph.out_degree(node) > 0,
-            })
-
-        edges = []
-        for u, v in graph.edges():
-            edges.append({"source": u, "target": v})
-
-        return jsonify({
-            "nodes": nodes,
-            "edges": edges,
-            "patient_zero": result["possible_sources"],
-            "total_users": result["number_of_users"],
-            "total_connections": result["number_of_connections"],
-            "propagation_paths": {
-                k: " -> ".join(v)
-                for k, v in result.get("propagation_paths", {}).items()
-            },
-        })
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    digest = request.args.get("hash", "").lower()
+    if digest and not re.fullmatch(r"[a-f0-9]{64}", digest):
+        return _json_error("Invalid fingerprint format", 400)
+    return jsonify(_upload_activity(digest))
 
 
 @app.route("/registered-files", methods=["GET"])
 def get_registered_files():
-    """Return list of registered files from the hash store."""
+    """Return list of registered baseline filenames."""
     try:
-        if os.path.exists(HASH_STORE):
-            import csv
-            files_dict = {}
-            with open(HASH_STORE, "r", newline="") as f:
-                reader = csv.DictReader(f)
-                for row in reader:
-                    files_dict[row["file_id"]] = {
-                        "filename": row["filename"],
-                        "hash": row["original_hash"]
-                    }
-            return jsonify({"files": files_dict})
-        return jsonify({"files": {}})
+        hash_store = app.config["HASH_STORE"]
+        if not os.path.exists(hash_store):
+            return jsonify({"files": {}, "count": 0})
+        files_dict = {}
+        with open(hash_store, "r", newline="", encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                files_dict[row["file_id"]] = {"filename": row.get("filename", "")}
+        return jsonify({"files": files_dict, "count": len(files_dict)})
     except Exception:
-        return jsonify({"files": {}})
+        return jsonify({"files": {}, "count": 0})
+
+
+@app.route("/health")
+def health():
+    """Health-check endpoint for load balancers / container orchestrators."""
+    writable = (
+        os.access(app.config["UPLOAD_FOLDER"], os.W_OK)
+        and os.access(os.path.dirname(app.config["HASH_STORE"]), os.W_OK)
+    )
+    status_code = 200 if writable else 503
+    return jsonify({
+        "status":    "ok" if writable else "degraded",
+        "storage":   "writable" if writable else "unavailable",
+        "timestamp": datetime.now().isoformat(),
+    }), status_code
 
 
 @app.route("/outputs/<path:filename>")
 def serve_output(filename):
-    """Serve output files (graphs, reports)."""
-    return send_from_directory(OUTPUTS_DIR, filename)
+    """Serve generated report files safely as attachments."""
+    if not re.fullmatch(r"report_[a-f0-9]{16}\.(txt|json)", filename):
+        return _json_error("Invalid report filename", 400)
+    return send_from_directory(app.config["OUTPUTS_DIR"], filename, as_attachment=True)
 
 
+# ---------------------------------------------------------------------------
+# Entry point (development only)
+# ---------------------------------------------------------------------------
 if __name__ == "__main__":
+    is_debug = os.environ.get("FLASK_DEBUG", "0") == "1"
+    port     = int(os.environ.get("PORT", 5000))
+
     print("\n  ========================================")
-    print("  Deepfake Detection — Web GUI")
-    print("  Open: http://localhost:5000")
+    print("  Deepfake & AI Detection — Web GUI")
+    print(f"  Open: http://localhost:{port}")
+    print(f"  Debug: {is_debug}")
     print("  ========================================\n")
-    app.run(debug=True, host="0.0.0.0", port=5000)
+
+    app.run(debug=is_debug, host="0.0.0.0", port=port)

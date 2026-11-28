@@ -1,459 +1,576 @@
-/* ============================================================
-   DEEPFAKE DETECTION — Frontend Logic
-   ============================================================ */
-
-document.addEventListener("DOMContentLoaded", () => {
-    // ── State ──────────────────────────────────────────────
-    let selectedCategory = "image";
-    let selectedFile = null;
-
-    // ── DOM Elements ───────────────────────────────────────
-    const categoryCards = document.querySelectorAll(".category-card");
-    const uploadZone = document.getElementById("uploadZone");
-    const fileInput = document.getElementById("fileInput");
-    const filePreview = document.getElementById("filePreview");
-    const fileName = document.getElementById("fileName");
-    const fileSize = document.getElementById("fileSize");
-    const actionButtons = document.getElementById("actionButtons");
-    const btnCheck = document.getElementById("btnCheck");
-    const btnRegister = document.getElementById("btnRegister");
-    const btnRemove = document.getElementById("btnRemove");
-    const uploadFormats = document.getElementById("uploadFormats");
-    const pipelineSection = document.getElementById("pipelineSection");
-    const resultsSection = document.getElementById("resultsSection");
-    const loadingOverlay = document.getElementById("loadingOverlay");
-    const navPills = document.querySelectorAll(".nav-pill");
-
-    // Format mappings
-    const formatMap = {
-        image: "Supported: JPG, PNG, BMP, GIF, WebP",
-        video: "Supported: MP4, AVI, MOV, MKV, WebM, FLV",
-        text: "Supported: TXT, PDF, DOC, DOCX, CSV, JSON, MD",
+/* DeepFake & AI Detector — app.js (v2.0)
+ * Handles: category selector, upload, 6-step pipeline, AI detection results,
+ *          SHA-256 comparison, network graph, error handling.
+ */
+document.addEventListener('DOMContentLoaded', () => {
+    const byId = (id) => document.getElementById(id);
+    const setHidden = (id, value) => {
+        const el = byId(id);
+        if (el) el.hidden = Boolean(value);
     };
 
-    const acceptMap = {
-        image: ".jpg,.jpeg,.png,.bmp,.gif,.webp",
-        video: ".mp4,.avi,.mov,.mkv,.webm,.flv,.wmv",
-        text: ".txt,.doc,.docx,.pdf,.csv,.json,.md,.rtf",
+    /* ── Refs ─────────────────────────────────────────────────────────────── */
+    const categoryCards      = [...document.querySelectorAll('.category-card')];
+    const navButtons         = [...document.querySelectorAll('.nav-pill')];
+    const menuToggle         = byId('menuToggle');
+    const navigation         = byId('primaryNavigation');
+    const newAnalysisButtons = [...document.querySelectorAll('[data-new-analysis]')];
+    const uploadZone         = byId('uploadZone');
+    const fileInput          = byId('fileInput');
+    const imagePreview       = byId('imagePreview');
+    const videoPreview       = byId('videoPreview');
+
+    document.documentElement.classList.add('js-enabled');
+    if (menuToggle) menuToggle.hidden = false;
+
+    /* ── Category config ─────────────────────────────────────────────────── */
+    const categoryConfig = {
+        image: { formats: 'JPG, PNG, BMP, GIF, WebP',                accept: '.jpg,.jpeg,.png,.bmp,.gif,.webp' },
+        video: { formats: 'MP4, AVI, MOV, MKV, WebM, FLV, WMV',    accept: '.mp4,.avi,.mov,.mkv,.webm,.flv,.wmv' },
+        text:  { formats: 'TXT, PDF, DOC, DOCX, CSV, JSON, MD, RTF', accept: '.txt,.pdf,.doc,.docx,.csv,.json,.md,.rtf' },
     };
 
-    // ── Navigation ─────────────────────────────────────────
-    navPills.forEach((pill) => {
-        pill.addEventListener("click", () => {
-            navPills.forEach((p) => p.classList.remove("active"));
-            pill.classList.add("active");
+    const contexts = { detect: 'Media verification', network: 'Upload network', about: 'How it works' };
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-            const section = pill.dataset.section;
-            document.querySelectorAll(".section").forEach((s) => s.classList.remove("active"));
-            document.getElementById(`section-${section}`).classList.add("active");
+    /* ── State ───────────────────────────────────────────────────────────── */
+    let selectedCategory = 'image';
+    let selectedFile     = null;
+    let previewUrl       = null;
+    let busy             = false;
+    let analyzedHash     = sessionStorage.getItem('analyzedHash') || '';
+    let graphRequest     = 0;
 
-            if (section === "network") {
-                loadGraphData();
-            }
-        });
-    });
-
-    // ── Category Selection ─────────────────────────────────
-    categoryCards.forEach((card) => {
-        card.addEventListener("click", () => {
-            categoryCards.forEach((c) => c.classList.remove("active"));
-            card.classList.add("active");
-            selectedCategory = card.dataset.category;
-            uploadFormats.textContent = formatMap[selectedCategory];
-            fileInput.accept = acceptMap[selectedCategory];
-            resetUpload();
-        });
-    });
-
-    // ── File Upload (Click) ────────────────────────────────
-    uploadZone.addEventListener("click", () => {
-        fileInput.accept = acceptMap[selectedCategory];
-        fileInput.click();
-    });
-
-    fileInput.addEventListener("change", (e) => {
-        if (e.target.files.length > 0) {
-            handleFile(e.target.files[0]);
+    /* ── Menu ────────────────────────────────────────────────────────────── */
+    function closeMenu(returnFocus = false) {
+        if (navigation) navigation.classList.remove('is-open');
+        if (menuToggle) {
+            menuToggle.setAttribute('aria-expanded', 'false');
+            menuToggle.setAttribute('aria-label', 'Open navigation');
+            if (returnFocus) menuToggle.focus({ preventScroll: true });
         }
+    }
+    if (menuToggle) menuToggle.addEventListener('click', () => {
+        const open = !navigation.classList.contains('is-open');
+        if (navigation) navigation.classList.toggle('is-open', open);
+        menuToggle.setAttribute('aria-expanded', String(open));
+        menuToggle.setAttribute('aria-label', open ? 'Close navigation' : 'Open navigation');
     });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && navigation && navigation.classList.contains('is-open')) closeMenu(true); });
+    document.addEventListener('click',   (e) => { const hdr = byId('siteHeader'); if (hdr && !hdr.contains(e.target)) closeMenu(); });
+    window.matchMedia('(min-width: 60rem)').addEventListener('change', closeMenu);
 
-    // ── File Upload (Drag & Drop) ──────────────────────────
-    uploadZone.addEventListener("dragover", (e) => {
+    /* ── Navigation ──────────────────────────────────────────────────────── */
+    function navigateTo(name, updateUrl = true) {
+        name = Object.hasOwn(contexts, name) ? name : 'detect';
+        navButtons.forEach((btn) => {
+            const active = btn.dataset.section === name;
+            btn.classList.toggle('active', active);
+            active ? btn.setAttribute('aria-current', 'page') : btn.removeAttribute('aria-current');
+        });
+        document.querySelectorAll('.section').forEach((s) => {
+            const active = s.id === `section-${name}`;
+            s.hidden = !active;
+            s.classList.toggle('active', active);
+        });
+        document.title = `DeepFake Detector · ${contexts[name]}`;
+        closeMenu();
+        if (updateUrl && window.location.hash !== `#${name}`) history.pushState(null, '', `#${name}`);
+        if (name === 'network') loadGraphData();
+    }
+    navButtons.forEach((btn) => btn.addEventListener('click', (e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
-        uploadZone.classList.add("drag-over");
-    });
+        navigateTo(btn.dataset.section);
+        byId('mainContent').focus({ preventScroll: true });
+    }));
+    window.addEventListener('hashchange', () => navigateTo(window.location.hash.slice(1), false));
+    newAnalysisButtons.forEach((btn) => btn.addEventListener('click', () => {
+        if (busy) return;
+        resetUpload();
+        navigateTo('detect');
+        uploadZone.focus({ preventScroll: true });
+        uploadZone.scrollIntoView({ behavior: reducedMotion.matches ? 'auto' : 'smooth', block: 'center' });
+    }));
 
-    uploadZone.addEventListener("dragleave", () => {
-        uploadZone.classList.remove("drag-over");
-    });
+    /* ── Category selector ───────────────────────────────────────────────── */
+    categoryCards.forEach((card) => card.addEventListener('click', () => {
+        if (busy) return;
+        selectedCategory = card.dataset.category;
+        categoryCards.forEach((c) => {
+            c.classList.toggle('active', c === card);
+            c.setAttribute('aria-pressed', String(c === card));
+        });
+        byId('uploadFormats').textContent = categoryConfig[selectedCategory].formats;
+        fileInput.accept = categoryConfig[selectedCategory].accept;
+        resetUpload();
+    }));
 
-    uploadZone.addEventListener("drop", (e) => {
+    /* ── File drag / drop / select ───────────────────────────────────────── */
+    uploadZone.addEventListener('click',    () => { if (!busy) fileInput.click(); });
+    fileInput.addEventListener('change',    () => { if (fileInput.files.length) handleFile(fileInput.files[0]); });
+    uploadZone.addEventListener('dragover', (e) => { e.preventDefault(); if (!busy) uploadZone.classList.add('drag-over'); });
+    uploadZone.addEventListener('dragleave',(e) => { if (!uploadZone.contains(e.relatedTarget)) uploadZone.classList.remove('drag-over'); });
+    uploadZone.addEventListener('drop',     (e) => {
         e.preventDefault();
-        uploadZone.classList.remove("drag-over");
-        if (e.dataTransfer.files.length > 0) {
-            handleFile(e.dataTransfer.files[0]);
+        uploadZone.classList.remove('drag-over');
+        if (!busy && e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+    });
+
+    function showError(message) {
+        byId('uploadError').textContent = message;
+        byId('uploadError').hidden = !message;
+        uploadZone.setAttribute('aria-invalid', String(Boolean(message)));
+    }
+
+    function releasePreview() {
+        if (previewUrl) URL.revokeObjectURL(previewUrl);
+        previewUrl = null;
+        imagePreview.hidden = true;
+        imagePreview.removeAttribute('src');
+        if (videoPreview) {
+            videoPreview.pause();
+            videoPreview.hidden = true;
+            videoPreview.removeAttribute('src');
+            videoPreview.load();
         }
-    });
+        byId('previewStage').classList.remove('has-image');
+    }
 
-    // ── Handle File Selection ──────────────────────────────
+    function detectCategoryByExtension(ext) {
+        for (const [cat, cfg] of Object.entries(categoryConfig)) {
+            if (cfg.accept.split(',').includes(ext)) return cat;
+        }
+        return null;
+    }
+
+    function selectCategory(cat) {
+        selectedCategory = cat;
+        categoryCards.forEach((c) => {
+            const active = c.dataset.category === cat;
+            c.classList.toggle('active', active);
+            c.setAttribute('aria-pressed', String(active));
+        });
+        byId('uploadFormats').textContent = categoryConfig[cat].formats;
+        fileInput.accept = categoryConfig[cat].accept;
+    }
+
     function handleFile(file) {
+        const ext = '.' + file.name.split('.').pop().toLowerCase();
+        if (!categoryConfig[selectedCategory].accept.split(',').includes(ext)) {
+            const matchedCat = detectCategoryByExtension(ext);
+            if (matchedCat) {
+                selectCategory(matchedCat);
+            } else {
+                showError(`Choose a supported ${selectedCategory === 'text' ? 'text file' : selectedCategory + ' file'}, or change the file category`);
+                fileInput.value = '';
+                return;
+            }
+        }
+        const maxBytes = Number(byId('uploadLimit').dataset.bytes);
+        if (file.size > maxBytes) {
+            showError('This file exceeds the displayed upload limit');
+            fileInput.value = '';
+            return;
+        }
+        showError('');
+        clearGraphSelection();
         selectedFile = file;
-        fileName.textContent = file.name;
-        fileSize.textContent = formatBytes(file.size);
+        byId('fileName').textContent = file.name;
+        byId('fileSize').textContent  = formatBytes(file.size);
+        uploadZone.hidden                 = true;
+        byId('filePreview').hidden        = false;
+        byId('actionButtons').hidden      = false;
+        byId('pipelineSection').hidden    = true;
+        byId('resultsSection').hidden     = true;
+        releasePreview();
 
-        uploadZone.style.display = "none";
-        filePreview.style.display = "block";
-        actionButtons.style.display = "flex";
-        pipelineSection.style.display = "none";
-        resultsSection.style.display = "none";
+        if (selectedCategory === 'image') {
+            previewUrl = URL.createObjectURL(file);
+            imagePreview.src = previewUrl;
+            imagePreview.hidden = false;
+            byId('previewStage').classList.add('has-image');
+        } else if (selectedCategory === 'video' && videoPreview) {
+            previewUrl = URL.createObjectURL(file);
+            videoPreview.src = previewUrl;
+            videoPreview.hidden = false;
+            byId('previewStage').classList.add('has-image');
+        }
+    }
+    imagePreview.addEventListener('error', releasePreview);
+
+    function clearGraphSelection() {
+        analyzedHash = '';
+        graphRequest++;
+        sessionStorage.removeItem('analyzedHash');
     }
 
     function resetUpload() {
+        clearGraphSelection();
         selectedFile = null;
-        fileInput.value = "";
-        uploadZone.style.display = "block";
-        filePreview.style.display = "none";
-        actionButtons.style.display = "none";
-        pipelineSection.style.display = "none";
-        resultsSection.style.display = "none";
-        resetPipeline();
+        fileInput.value = '';
+        releasePreview();
+        showError('');
+        uploadZone.hidden              = false;
+        byId('filePreview').hidden     = true;
+        byId('actionButtons').hidden   = true;
+        byId('pipelineSection').hidden = true;
+        byId('resultsSection').hidden  = true;
+    }
+    byId('btnRemove').addEventListener('click',   () => { if (busy) return; resetUpload(); uploadZone.focus(); });
+    byId('btnCheck').addEventListener('click',    () => uploadAndAnalyze('check'));
+    byId('btnRegister').addEventListener('click', () => uploadAndAnalyze('register'));
+    window.addEventListener('pagehide', releasePreview);
+
+    /* ── Busy state (disable all controls while processing) ─────────────── */
+    function setBusy(value) {
+        busy = value;
+        [...categoryCards, ...newAnalysisButtons,
+         byId('btnCheck'), byId('btnRegister'), byId('btnRemove')
+        ].forEach((el) => { if (el) el.disabled = value; });
+        byId('actionButtons').setAttribute('aria-busy', String(value));
+        byId('btnCheck').lastChild.textContent = value ? ' Processing…' : 'Verify file';
     }
 
-    btnRemove.addEventListener("click", resetUpload);
+    /* ── Pipeline step state ─────────────────────────────────────────────── */
+    function setStep(number, state) {
+        const step = byId(`step${number}`);
+        if (!step) return;
+        step.classList.remove('active', 'done', 'fail');
+        if (state) step.classList.add(state);
+        step.querySelector('.step-status').textContent =
+            ({ active: 'Processing', done: 'Complete', fail: 'Failed' })[state] || 'Pending';
+    }
 
-    // ── Actions ────────────────────────────────────────────
-    btnCheck.addEventListener("click", () => uploadAndAnalyze("check"));
-    btnRegister.addEventListener("click", () => uploadAndAnalyze("register"));
-
+    /* ── Upload & analyse ────────────────────────────────────────────────── */
     async function uploadAndAnalyze(action) {
-        if (!selectedFile) return;
+        if (!selectedFile || busy) return;
+        showError('');
+        setBusy(true);
 
-        // Show pipeline
-        pipelineSection.style.display = "block";
-        resultsSection.style.display = "none";
-        resetPipeline();
+        byId('pipelineSection').hidden = false;
+        byId('resultsSection').hidden  = true;
+        byId('pipelineStatus').textContent = 'Analyzing file…';
+        for (let i = 1; i <= 6; i++) setStep(i, i === 1 ? 'active' : '');
 
-        // Animate pipeline steps
-        await animateStep("step1", 400);
-        await animateStep("step2", 500);
-        await animateStep("step3", 600);
-
-        // Upload file
         const formData = new FormData();
-        formData.append("file", selectedFile);
-        formData.append("action", action);
-        formData.append("category", selectedCategory);
+        formData.append('file',     selectedFile);
+        formData.append('action',   action);
+        formData.append('category', selectedCategory);
 
         try {
-            const response = await fetch("/upload", {
-                method: "POST",
-                body: formData,
-            });
+            const response = await fetch('/upload', { method: 'POST', body: formData });
+            const isJson   = response.headers.get('content-type')?.includes('application/json');
+
+            if (!isJson) {
+                throw new Error(response.status === 413
+                    ? 'This file exceeds the server upload limit.'
+                    : 'The server could not analyze this file. Please try again.');
+            }
 
             const data = await response.json();
+            if (!response.ok || data.error) throw new Error(data.error || 'The file could not be analyzed.');
 
-            if (data.error) {
-                alert("Error: " + data.error);
-                return;
-            }
+            /* Animate pipeline steps */
+            setStep(1, 'done');
+            await delay(120);
+            setStep(2, data.logic.overall ? 'done' : 'fail');
+            await delay(120);
+            setStep(3, 'done');
+            await delay(120);
+            setStep(4, data.hash.original && !data.hash.match ? 'fail' : 'done');
+            await delay(120);
 
-            // Complete remaining steps
-            await animateStep("step4", 300);
-            await animateStep("step5", 300, data);
+            const aiVerdict = data.ai_detection?.verdict;
+            setStep(5, (aiVerdict === 'AI_GENERATED' || aiVerdict === 'LIKELY_AI') ? 'fail' : 'done');
+            await delay(120);
 
-            // Show results
+            const bad = ['TAMPERED', 'SUSPICIOUS'];
+            setStep(6, bad.includes(data.final_verdict) ? 'fail' : 'done');
+
+            byId('pipelineStatus').textContent = 'Analysis complete';
+            analyzedHash = data.hash.current;
+            sessionStorage.setItem('analyzedHash', analyzedHash);
+            if (!byId('section-network').hidden) loadGraphData();
             displayResults(data);
-        } catch (err) {
-            alert("Error connecting to server: " + err.message);
-            resetPipeline();
+
+        } catch (error) {
+            for (let i = 1; i <= 6; i++) setStep(i, i === 1 ? 'fail' : '');
+            byId('pipelineStatus').textContent = 'Analysis interrupted';
+            showError(error.message || 'Could not connect to the server. Please try again.');
+        } finally {
+            setBusy(false);
         }
     }
 
-    // ── Pipeline Animation ─────────────────────────────────
-    function resetPipeline() {
-        for (let i = 1; i <= 5; i++) {
-            const step = document.getElementById(`step${i}`);
-            step.classList.remove("active", "done", "fail");
-        }
-    }
+    const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
-    function animateStep(stepId, delay, data) {
-        return new Promise((resolve) => {
-            const step = document.getElementById(stepId);
-            step.classList.add("active");
-
-            setTimeout(() => {
-                step.classList.remove("active");
-
-                // Mark pass/fail based on data (for last step)
-                if (data && stepId === "step5") {
-                    const v = data.final_verdict;
-                    step.classList.add(v === "TAMPERED" || v === "SUSPICIOUS" ? "fail" : "done");
-                } else {
-                    step.classList.add("done");
-                }
-
-                resolve();
-            }, delay);
-        });
-    }
-
-    // ── Display Results ────────────────────────────────────
+    /* ── Display results ─────────────────────────────────────────────────── */
     function displayResults(data) {
-        resultsSection.style.display = "block";
-        resultsSection.scrollIntoView({ behavior: "smooth", block: "start" });
+        /* Verdict banner */
+        const registered = /^Registered/.test(data.hash.verdict);
+        let kind = data.final_verdict.toLowerCase();
+        if (registered && data.logic.overall) kind = 'registered';
 
-        // Verdict banner
-        const banner = document.getElementById("verdictBanner");
-        const icon = document.getElementById("verdictIcon");
-        const title = document.getElementById("verdictTitle");
-        const desc = document.getElementById("verdictDesc");
+        const aiV = data.ai_detection?.verdict || '';
+        if (aiV === 'AI_GENERATED' && kind !== 'tampered') kind = 'ai_generated';
 
-        banner.className = "verdict-banner";
-        const v = data.final_verdict;
+        const verdicts = {
+            authentic:    { title: 'Fingerprint matches',         icon: 'check', description: 'The file matches the registered original byte for byte.' },
+            tampered:     { title: 'File has been modified',      icon: 'close', description: 'The current fingerprint differs from the registered original.' },
+            suspicious:   { title: 'Metadata checks failed',      icon: 'alert', description: 'The file type, size or metadata did not pass validation.' },
+            registered:   { title: 'Original registered',         icon: 'check', description: 'This fingerprint is now the baseline for future comparisons.' },
+            unverified:   { title: 'No original to compare',      icon: 'info',  description: 'Register a trusted original with this filename to establish a baseline.' },
+            ai_generated: { title: 'AI-generated content detected', icon: 'bot', description: `AI probability score: ${data.ai_detection?.score ?? '?'}%. High confidence signals detected.` },
+        };
 
-        if (v === "AUTHENTIC") {
-            banner.classList.add("authentic");
-            icon.innerHTML = '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#00d4aa" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>';
-            title.textContent = "AUTHENTIC";
-            title.style.color = "#00d4aa";
-            desc.textContent = "File integrity verified — hash matches the original";
-        } else if (v === "TAMPERED") {
-            banner.classList.add("tampered");
-            icon.innerHTML = '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#ff4466" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>';
-            title.textContent = "TAMPERED";
-            title.style.color = "#ff4466";
-            desc.textContent = "File has been modified — hash does NOT match the original";
-        } else if (v === "SUSPICIOUS") {
-            banner.classList.add("suspicious");
-            icon.innerHTML = '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#ffaa33" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>';
-            title.textContent = "SUSPICIOUS";
-            title.style.color = "#ffaa33";
-            desc.textContent = "File failed metadata validation checks";
-        } else {
-            banner.classList.add("unverified");
-            icon.innerHTML = '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#4488ff" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>';
-            title.textContent = data.hash.verdict === "Registered (first upload)" ? "REGISTERED" : "UNVERIFIED";
-            title.style.color = "#4488ff";
-            desc.textContent = data.hash.verdict === "Registered (first upload)"
-                ? "File registered as original — hash stored for future comparisons"
-                : "No original hash on record for comparison";
-        }
+        const v = verdicts[kind] || verdicts.unverified;
+        byId('verdictBanner').className = `verdict-banner ${kind}`;
+        byId('verdictIcon').innerHTML   = `<svg class="icon" aria-hidden="true"><use href="#icon-${v.icon}"/></svg>`;
+        byId('verdictTitle').textContent = v.title;
+        byId('verdictDesc').textContent  = v.description;
 
-        // File info
-        document.getElementById("resFilename").textContent = data.file.name;
-        document.getElementById("resType").textContent = data.file.extension;
-        document.getElementById("resSize").textContent = formatBytes(data.file.size);
-        document.getElementById("resCategory").textContent = capitalise(data.file.category);
+        /* File info */
+        byId('resFilename').textContent = data.file.name;
+        byId('resType').textContent     = data.file.extension;
+        byId('resSize').textContent     = formatBytes(data.file.size);
+        byId('resCategory').textContent = capitalise(data.file.category);
 
-        // Logic results
-        setBadge("resP", data.logic.P_file_type);
-        setBadge("resQ", data.logic.Q_file_size);
-        setBadge("resR", data.logic.R_metadata);
-        setBadge("resLogic", data.logic.overall, data.logic.verdict);
+        /* Logic */
+        setBadge('resP',     data.logic.P_file_type);
+        setBadge('resQ',     data.logic.Q_file_size);
+        setBadge('resR',     data.logic.R_metadata);
+        setBadge('resLogic', data.logic.overall, data.logic.overall ? 'Pass' : 'Flagged');
 
-        // Hash results
-        document.getElementById("resHashCurrent").textContent = data.hash.current
-            ? data.hash.current.substring(0, 32) + "..."
-            : "N/A";
-        document.getElementById("resHashOriginal").textContent = data.hash.original
-            ? data.hash.original.substring(0, 32) + "..."
-            : "Not registered";
-        setBadge("resHashMatch", data.hash.match, data.hash.verdict);
+        /* Hash */
+        byId('resHashCurrent').textContent  = data.hash.current  || 'Unavailable';
+        byId('resHashOriginal').textContent = data.hash.original || 'No original registered';
+        document.querySelectorAll('.hash-row').forEach((row) =>
+            row.classList.toggle('hash-different', Boolean(data.hash.original) && !data.hash.match));
+        setBadge('resHashMatch', data.hash.original ? data.hash.match : null,
+            registered ? 'Baseline stored' : data.hash.original
+                ? (data.hash.match ? 'Match' : 'Different') : 'No baseline');
 
-        // Graph results
+        /* AI detection */
+        renderAiDetection(data.ai_detection);
+
+        /* Network */
+        setHidden('graphCard', !data.graph);
         if (data.graph) {
-            document.getElementById("graphCard").style.display = "block";
-            document.getElementById("resUsers").textContent = data.graph.users;
-            document.getElementById("resConnections").textContent = data.graph.connections;
-            const pz = data.graph.patient_zero;
-            document.getElementById("resPatientZero").textContent = pz.length > 0 ? pz.join(", ") : "Unknown";
+            byId('resUsers').textContent = formatNumber(data.graph.total_browsers);
+            byId('resConnections').textContent = formatNumber(data.graph.total_uploads);
+            const first = data.graph.browsers[0];
+            byId('resPatientZero').textContent = first
+                ? new Date(first.first_seen).toLocaleString() : '—';
+        }
+
+        /* Timestamp & report downloads */
+        const ts = new Date(data.timestamp);
+        byId('resultTimestamp').textContent = Number.isNaN(ts.getTime())
+            ? '' : ts.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+        const reportActions = byId('reportActions');
+        if (reportActions && data.report?.txt_url && data.report?.json_url) {
+            byId('btnDownloadTxt').href  = data.report.txt_url;
+            byId('btnDownloadJson').href = data.report.json_url;
+            reportActions.hidden = false;
+        } else if (reportActions) {
+            reportActions.hidden = true;
+        }
+
+        setHidden('resultsSection', false);
+        const resultsEl = byId('resultsSection');
+        if (resultsEl && !byId('section-detect')?.hidden) {
+            resultsEl.focus({ preventScroll: true });
+            resultsEl.scrollIntoView({ behavior: reducedMotion.matches ? 'auto' : 'smooth', block: 'start' });
         }
     }
 
-    function setBadge(elementId, value, label) {
-        const el = document.getElementById(elementId);
-        if (typeof value === "boolean") {
-            el.textContent = label || (value ? "TRUE" : "FALSE");
-            el.className = "badge " + (value ? "badge-true" : "badge-false");
+    /* ── AI detection panel ──────────────────────────────────────────────── */
+    function renderAiDetection(ai) {
+        const supported = Boolean(ai && ai.supported);
+        setHidden('aiNotSupportedRow', supported);
+
+        if (!supported) {
+            const scoreEl = byId('aiScoreNum');
+            if (scoreEl) scoreEl.textContent = '—';
+            const barEl = byId('aiScoreBar');
+            if (barEl) {
+                barEl.style.width = '0%';
+                barEl.className   = 'ai-score-bar';
+            }
+            const verdictEl = byId('aiVerdict');
+            if (verdictEl) {
+                verdictEl.textContent = 'N/A';
+                verdictEl.className   = 'badge badge-info';
+            }
+            const confEl = byId('aiConfidence');
+            if (confEl) confEl.textContent = '—';
+            const mediaEl = byId('aiMediaType');
+            if (mediaEl) mediaEl.textContent = '';
+            setHidden('aiSignalsDetails', true);
+            setHidden('aiSignaturesRow', true);
+            setHidden('frameScoresWrap', true);
+            return;
+        }
+
+        const score      = ai.score ?? 0;
+        const verdict    = ai.verdict || 'UNCERTAIN';
+        const confidence = ai.confidence || 'LOW';
+        const mediaType  = ai.media_type || '';
+
+        if (byId('aiMediaType')) byId('aiMediaType').textContent  = capitalise(mediaType);
+        if (byId('aiScoreNum'))  byId('aiScoreNum').textContent   = `${score.toFixed(1)}%`;
+
+        const bar = byId('aiScoreBar');
+        if (bar) {
+            bar.style.width = `${score}%`;
+            bar.classList.remove('score-low', 'score-medium', 'score-high', 'score-critical');
+            if (score < 30)      bar.classList.add('score-low');
+            else if (score < 55) bar.classList.add('score-medium');
+            else if (score < 80) bar.classList.add('score-high');
+            else                 bar.classList.add('score-critical');
+        }
+
+        // Verdict badge
+        const verdictBadgeClass = {
+            AI_GENERATED: 'badge-false',
+            LIKELY_AI:    'badge-warn',
+            UNCERTAIN:    'badge-info',
+            LIKELY_REAL:  'badge-true',
+            REAL:         'badge-true',
+            NOT_APPLICABLE: 'badge-info',
+        }[verdict] || 'badge-info';
+        if (byId('aiVerdict')) {
+            byId('aiVerdict').textContent = verdict.replace(/_/g, ' ');
+            byId('aiVerdict').className   = `badge ${verdictBadgeClass}`;
+        }
+
+        if (byId('aiConfidence')) byId('aiConfidence').textContent = confidence;
+
+        // AI signatures found
+        const sigs = ai.ai_signatures || [];
+        if (sigs.length > 0) {
+            setHidden('aiSignaturesRow', false);
+            if (byId('aiSignatures')) byId('aiSignatures').textContent = sigs.join(', ');
         } else {
-            el.textContent = label || String(value);
-            el.className = "badge badge-info";
+            setHidden('aiSignaturesRow', true);
+        }
+
+        // Signal breakdown
+        const signals = ai.signals || {};
+        const signalKeys = Object.keys(signals);
+        const list = byId('aiSignalsList');
+        if (signalKeys.length > 0 && list) {
+            setHidden('aiSignalsDetails', false);
+            list.replaceChildren();
+            for (const [key, val] of Object.entries(signals)) {
+                const dt = document.createElement('dt');
+                dt.textContent = key.replace(/_/g, ' ');
+                const dd = document.createElement('dd');
+                if (typeof val === 'boolean') {
+                    dd.textContent = val ? 'Yes' : 'No';
+                    dd.className   = `badge ${val ? 'badge-warn' : 'badge-true'}`;
+                } else if (typeof val === 'number') {
+                    const pct = (val * 100).toFixed(0);
+                    dd.textContent = `${pct}%`;
+                    dd.className   = `badge ${val > 0.6 ? 'badge-warn' : val > 0.3 ? 'badge-info' : 'badge-true'}`;
+                } else {
+                    dd.textContent = String(val);
+                }
+                list.append(dt, dd);
+            }
+        } else {
+            setHidden('aiSignalsDetails', true);
+        }
+
+        // Frame scores (video only)
+        const frames = ai.frame_scores || [];
+        const container = byId('frameScores');
+        if (mediaType === 'video' && frames.length > 0 && container) {
+            setHidden('frameScoresWrap', false);
+            container.replaceChildren();
+            frames.forEach((s, i) => {
+                const span = document.createElement('span');
+                span.className = `frame-score ${s >= 60 ? 'frame-high' : s >= 35 ? 'frame-mid' : 'frame-low'}`;
+                span.textContent = `F${i + 1}: ${s.toFixed(0)}%`;
+                container.append(span);
+            });
+        } else {
+            setHidden('frameScoresWrap', true);
         }
     }
 
-    // ── Graph Visualization ────────────────────────────────
+    function setBadge(id, value, label) {
+        const el = byId(id);
+        el.textContent = label || (value ? 'Pass' : 'Fail');
+        el.className   = `badge ${value === null ? 'badge-info' : value ? 'badge-true' : 'badge-false'}`;
+    }
+
+    /* ── Graph / network ─────────────────────────────────────────────────── */
     async function loadGraphData() {
+        const request = ++graphRequest;
         try {
-            const res = await fetch("/graph-data");
-            const data = await res.json();
+            const url   = '/graph-data' + (analyzedHash ? `?hash=${encodeURIComponent(analyzedHash)}` : '');
+            const resp  = await fetch(url, { cache: 'no-store' });
+            if (!resp.ok) throw new Error('Upload activity is unavailable');
+            const data = await resp.json();
+            if (request !== graphRequest) return;
 
-            if (data.error) return;
+            byId('statUsers').textContent       = formatNumber(data.total_browsers);
+            byId('statConnections').textContent = formatNumber(data.total_uploads);
+            const first = data.browsers[0];
+            byId('statPatientZero').textContent = first
+                ? new Date(first.first_seen).toLocaleDateString() : 'Unknown';
 
-            // Stats
-            document.getElementById("statUsers").textContent = data.total_users;
-            document.getElementById("statConnections").textContent = data.total_connections;
-            const pz = data.patient_zero;
-            document.getElementById("statPatientZero").textContent = pz.length > 0 ? pz[0] : "?";
+            byId('graphMessage').hidden = Boolean(first);
+            byId('graphMessage').textContent = analyzedHash
+                ? 'No uploads observed for this fingerprint yet'
+                : 'Analyze a file to see its upload network';
+            byId('activityGraph').hidden = !first;
+            byId('activityFile').textContent = 'SHA-256 ' + (data.fingerprint || '').slice(0, 12);
 
-            // Draw graph on canvas
-            drawGraph(data);
+            const nodes   = byId('activityNodes');
+            const history = byId('propagationPaths');
+            nodes.replaceChildren();
+            history.replaceChildren();
 
-            // Propagation paths
-            const pathsDiv = document.getElementById("propagationPaths");
-            if (data.propagation_paths && Object.keys(data.propagation_paths).length > 0) {
-                let html = '<h3 style="font-size:0.95rem;margin-bottom:0.75rem;color:var(--text-primary);">Propagation Paths</h3>';
-                for (const [target, path] of Object.entries(data.propagation_paths)) {
-                    html += `<div class="path-item"><span class="path-arrow">&#8594;</span> <strong>${target}:</strong> <span>${path}</span></div>`;
-                }
-                pathsDiv.innerHTML = html;
+            for (const browser of data.browsers) {
+                const li = document.createElement('li');
+                li.textContent = browser.label;
+                nodes.append(li);
+                const p = document.createElement('p');
+                p.className = 'path-item';
+                p.textContent = `${browser.label} · ${browser.uploads} ${browser.uploads === 1 ? 'upload' : 'uploads'} · Last seen ${new Date(browser.last_seen).toLocaleString()}`;
+                history.append(p);
             }
-        } catch (e) {
-            console.error("Failed to load graph:", e);
+        } catch {
+            if (request !== graphRequest) return;
+            byId('graphMessage').hidden = false;
+            byId('graphMessage').textContent = 'Upload activity is unavailable';
+            byId('activityGraph').hidden = true;
+            byId('propagationPaths').replaceChildren();
+            for (const id of ['statUsers', 'statConnections', 'statPatientZero'])
+                byId(id).textContent = 'Unknown';
         }
     }
 
-    function drawGraph(data) {
-        const canvas = document.getElementById("graphCanvas");
-        const ctx = canvas.getContext("2d");
+    // Poll the network graph every 5 s when visible
+    window.setInterval(() => {
+        if (analyzedHash && !document.hidden && !byId('section-network').hidden)
+            loadGraphData();
+    }, 5000);
 
-        // High DPI
-        const dpr = window.devicePixelRatio || 1;
-        const rect = canvas.getBoundingClientRect();
-        canvas.width = rect.width * dpr;
-        canvas.height = 400 * dpr;
-        canvas.style.height = "400px";
-        ctx.scale(dpr, dpr);
-
-        const W = rect.width;
-        const H = 400;
-
-        ctx.clearRect(0, 0, W, H);
-
-        // Layout nodes in a tree-like structure
-        const nodes = data.nodes;
-        const edges = data.edges;
-
-        // BFS from patient zero to assign levels
-        const pz = data.patient_zero[0] || nodes[0].id;
-        const levels = {};
-        const queue = [pz];
-        levels[pz] = 0;
-
-        while (queue.length > 0) {
-            const current = queue.shift();
-            edges.forEach((e) => {
-                if (e.source === current && !(e.target in levels)) {
-                    levels[e.target] = levels[current] + 1;
-                    queue.push(e.target);
-                }
-            });
-        }
-
-        // Assign positions
-        const maxLevel = Math.max(...Object.values(levels), 0);
-        const levelGroups = {};
-        for (const [node, level] of Object.entries(levels)) {
-            if (!levelGroups[level]) levelGroups[level] = [];
-            levelGroups[level].push(node);
-        }
-
-        const positions = {};
-        for (const [level, group] of Object.entries(levelGroups)) {
-            const lv = parseInt(level);
-            const y = 60 + (lv / Math.max(maxLevel, 1)) * (H - 120);
-            group.forEach((node, i) => {
-                const x = (W / (group.length + 1)) * (i + 1);
-                positions[node] = { x, y };
-            });
-        }
-
-        // Draw edges
-        edges.forEach((e) => {
-            const from = positions[e.source];
-            const to = positions[e.target];
-            if (!from || !to) return;
-
-            ctx.beginPath();
-            ctx.moveTo(from.x, from.y);
-            ctx.lineTo(to.x, to.y);
-            ctx.strokeStyle = "rgba(100, 220, 200, 0.3)";
-            ctx.lineWidth = 2;
-            ctx.stroke();
-
-            // Arrowhead
-            const angle = Math.atan2(to.y - from.y, to.x - from.x);
-            const arrowLen = 12;
-            const arrowX = to.x - Math.cos(angle) * 24;
-            const arrowY = to.y - Math.sin(angle) * 24;
-
-            ctx.beginPath();
-            ctx.moveTo(arrowX, arrowY);
-            ctx.lineTo(
-                arrowX - arrowLen * Math.cos(angle - Math.PI / 6),
-                arrowY - arrowLen * Math.sin(angle - Math.PI / 6)
-            );
-            ctx.lineTo(
-                arrowX - arrowLen * Math.cos(angle + Math.PI / 6),
-                arrowY - arrowLen * Math.sin(angle + Math.PI / 6)
-            );
-            ctx.closePath();
-            ctx.fillStyle = "rgba(100, 220, 200, 0.5)";
-            ctx.fill();
-        });
-
-        // Draw nodes
-        nodes.forEach((node) => {
-            const pos = positions[node.id];
-            if (!pos) return;
-
-            const isSource = node.is_source;
-            const radius = isSource ? 28 : 22;
-            const color = isSource ? "#ff4466" : "#00d4aa";
-            const bgColor = isSource ? "rgba(255, 68, 102, 0.15)" : "rgba(0, 212, 170, 0.12)";
-
-            // Glow
-            ctx.beginPath();
-            ctx.arc(pos.x, pos.y, radius + 6, 0, Math.PI * 2);
-            ctx.fillStyle = bgColor;
-            ctx.fill();
-
-            // Circle
-            ctx.beginPath();
-            ctx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
-            ctx.fillStyle = isSource ? "rgba(255, 68, 102, 0.25)" : "rgba(0, 212, 170, 0.18)";
-            ctx.fill();
-            ctx.strokeStyle = color;
-            ctx.lineWidth = 2;
-            ctx.stroke();
-
-            // Label
-            ctx.fillStyle = "#e8e8f0";
-            ctx.font = "600 11px Inter, sans-serif";
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            ctx.fillText(node.id, pos.x, pos.y);
-
-            // Patient Zero label
-            if (isSource) {
-                ctx.fillStyle = "#ff4466";
-                ctx.font = "700 9px Inter, sans-serif";
-                ctx.fillText("PATIENT ZERO", pos.x, pos.y + radius + 14);
-            }
-        });
-    }
-
-    // ── Helpers ─────────────────────────────────────────────
+    /* ── Utilities ───────────────────────────────────────────────────────── */
     function formatBytes(bytes) {
-        if (bytes === 0) return "0 Bytes";
-        const k = 1024;
-        const sizes = ["Bytes", "KB", "MB", "GB"];
-        const i = Math.floor(Math.log(bytes) / Math.log(k));
-        return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + " " + sizes[i];
+        if (!bytes) return '0 B';
+        const units = ['B', 'KB', 'MB', 'GB'];
+        const idx   = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+        return `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(bytes / 1024 ** idx)} ${units[idx]}`;
     }
+    function formatNumber(v) { return new Intl.NumberFormat().format(v); }
+    function capitalise(v)   { return v ? v.charAt(0).toUpperCase() + v.slice(1) : 'Unknown'; }
 
-    function capitalise(s) {
-        if (!s) return "";
-        return s.charAt(0).toUpperCase() + s.slice(1);
-    }
+    /* ── Init ────────────────────────────────────────────────────────────── */
+    navigateTo(window.location.hash.slice(1), false);
 });

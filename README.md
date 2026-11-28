@@ -84,13 +84,37 @@ Deepfake_Detection/
 ## Setup
 
 ### Prerequisites
-- Python 3.8 or higher
+- Python 3.9 or higher (Python 3.11 recommended for Docker/PaaS)
 
 ### Installation
 
 ```bash
-cd Deepfake_Detection
 pip install -r requirements.txt
+```
+
+### Run Web Interface
+
+**Development:**
+```bash
+python app.py
+# Open http://localhost:5000
+```
+
+**Production (Linux / Docker / Render / Railway):**
+```bash
+cp .env.example .env   # set SECRET_KEY
+gunicorn -c gunicorn_config.py app:app
+```
+
+**Production (Windows):**
+```bash
+waitress-serve --host=0.0.0.0 --port=5000 app:app
+```
+
+**Docker:**
+```bash
+docker build -t deepfake-detector .
+docker run -p 8000:8000 -e SECRET_KEY="your-secret-key" deepfake-detector
 ```
 
 ---

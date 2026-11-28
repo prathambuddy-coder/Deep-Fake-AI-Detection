@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <title>DeepFake Detector</title>
+  <style>
+    :root { --mark-ink: oklch(39% 0.076 183); }
+    @media (prefers-color-scheme: dark) {
+      :root { --mark-ink: oklch(91.5% 0.058 166); }
+    }
+  </style>
+  <path fill="var(--mark-ink)" fill-rule="evenodd" d="
+    M5 2h17C35.5 2 45 11 45 24S35.5 46 22 46H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Z
+    M26 9c-6.4 0-11 4.5-11.4 11.2L10.5 26q-.6 1 .6 1.2l3.5.6.6 4.1c.2 1.4 1.1 2.1 2.7 2.1h3.4L20 39h11.2v-5.3c0-2.1 1-3.8 3-6.1 2.2-2.6 3.4-5.1 3.4-8.1C37.6 13.5 32.8 9 26 9Z"/>
+</svg>

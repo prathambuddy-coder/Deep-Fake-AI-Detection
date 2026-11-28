@@ -36,6 +36,7 @@ sys.path.insert(0, PROJECT_ROOT)
 from modules.logic.metadata import get_file_metadata
 from modules.logic.rules import apply_rules
 from modules.hashing.hashing import generate_hash, store_hash, verify_file
+from modules.ai_detection.detector import detect_ai_content
 from modules.graph.graph_analysis import analyze_network
 from modules.report.report_generator import generate_report, print_report
 
@@ -96,7 +97,7 @@ def run_check(file_path, network_csv=None):
         file_id = os.path.basename(file_path)
         res = verify_file(file_path, file_id, db_path=DEFAULT_HASH_STORE)
         verdict = res["status"] if res["status"] != "NO_RECORD" else "Unknown"
-        if verdict == "AUTHENTIC": verdict = "Match"
+        if verdict == "AUTHENTIC": verdict = "Authentic"
         if verdict == "TAMPERED": verdict = "Tampered"
         hash_result = {
             "filename": file_id,
@@ -122,12 +123,26 @@ def run_check(file_path, network_csv=None):
         }
         print("        Skipped — file does not exist")
 
+    # ── STAGE 5.5: AI Content Detection ────────────────────────
+    ai_result = None
+    if metadata["exists"]:
+        print("\n  [AI]   Running AI & deepfake content detection...")
+        ai_result = detect_ai_content(file_path)
+        if ai_result.get("supported"):
+            print(f"        Media Type    : {ai_result['media_type']}")
+            print(f"        AI Score      : {ai_result['score']:.1f}%")
+            print(f"        AI Verdict    : {ai_result['verdict']} ({ai_result['confidence']})")
+            if ai_result.get("ai_signatures"):
+                print(f"        AI Signatures : {', '.join(ai_result['ai_signatures'])}")
+        else:
+            print("        Skipped — AI detection applies to image and video files")
+
     # ── STAGE 6-8: Graph Analysis ──────────────────────────────
     print("\n  [4/4] Analyzing sharing network...")
     csv_path = network_csv or DEFAULT_NETWORK_CSV
     graph_result = None
     if os.path.exists(csv_path):
-        graph, graph_result = analyze_network(csv_path)
+        graph, graph_result = analyze_network(csv_path, hash_result["current_hash"] or "")
         print(f"        Users          : {graph_result['number_of_users']}")
         print(f"        Connections    : {graph_result['number_of_connections']}")
         sources = graph_result["possible_sources"]
@@ -158,6 +173,7 @@ def run_check(file_path, network_csv=None):
         hash_result=hash_result,
         graph_result=graph_result,
         save_path=report_path,
+        ai_result=ai_result,
     )
 
     # Print summary
