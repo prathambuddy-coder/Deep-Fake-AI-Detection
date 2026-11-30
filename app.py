@@ -548,6 +548,43 @@ def get_graph_data():
         return jsonify(_upload_activity(db, digest, file_id=file_id))
 
 
+@app.get("/patient-zero-data")
+def get_patient_zero_data():
+    """Return sharing network graph data with Patient Zero analysis."""
+    try:
+        from modules.graph.graph_analysis import analyze_network
+        network_csv = os.path.join(DATA_DIR, "sharing_network.csv")
+        if not os.path.exists(network_csv):
+            return jsonify({"error": "No sharing network data found", "nodes": [], "edges": [], "patient_zero": None})
+        graph, result = analyze_network(network_csv)
+        # Build node list with degree info
+        nodes = []
+        for node in graph.nodes():
+            d = result["degree_data"].get(node, {})
+            nodes.append({
+                "id": node,
+                "in_degree":  d.get("in_degree", 0),
+                "out_degree": d.get("out_degree", 0),
+                "is_patient_zero": node in result["possible_sources"],
+            })
+        # Build edge list
+        edges = [{"from": u, "to": v} for u, v in graph.edges()]
+        # Build propagation paths (stringify)
+        paths = {k: " → ".join(v) for k, v in result["propagation_paths"].items()}
+        return jsonify({
+            "nodes":         nodes,
+            "edges":         edges,
+            "patient_zero":  result["possible_sources"][0] if result["possible_sources"] else None,
+            "all_sources":   result["possible_sources"],
+            "num_users":     result["number_of_users"],
+            "num_connections": result["number_of_connections"],
+            "propagation_paths": paths,
+        })
+    except Exception as exc:
+        app.logger.exception("Patient zero data error")
+        return jsonify({"error": str(exc), "nodes": [], "edges": [], "patient_zero": None}), 500
+
+
 @app.route("/registered-files", methods=["GET"])
 def get_registered_files():
     """Return list of registered baseline filenames."""

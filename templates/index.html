@@ -12,6 +12,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v=asset_v) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/pz.css', v=asset_v) }}">
     <script src="{{ url_for('static', filename='js/app.js', v=asset_v) }}" defer></script>
 </head>
 <body>
@@ -49,6 +50,7 @@
             <nav class="primary-navigation" id="primaryNavigation" aria-label="Main navigation">
                 <a class="nav-pill active" href="#detect" data-section="detect" aria-controls="section-detect" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#icon-shield"/></svg><span>Verify</span></a>
                 <a class="nav-pill" href="#network" data-section="network" aria-controls="section-network"><svg class="icon" aria-hidden="true"><use href="#icon-network"/></svg><span>History</span></a>
+                <a class="nav-pill" href="#patientzero" data-section="patientzero" aria-controls="section-patientzero"><svg class="icon" aria-hidden="true"><use href="#icon-network"/></svg><span>Patient Zero</span></a>
                 <a class="nav-pill" href="#about" data-section="about" aria-controls="section-about"><svg class="icon" aria-hidden="true"><use href="#icon-info"/></svg><span>About</span></a>
                 <button class="btn btn-primary mobile-new-analysis" type="button" data-new-analysis>New analysis</button>
             </nav>
@@ -305,6 +307,63 @@
                     </div>
                 </section>
 
+                <!-- ═══════════════════════════════════════ PATIENT ZERO ═══════════════════════════════════ -->
+                <section id="section-patientzero" class="section" hidden aria-labelledby="pzTitle">
+                    <div class="page-heading">
+                        <div>
+                            <h1 id="pzTitle">Patient Zero Graph</h1>
+                            <p class="page-description">Directed propagation graph showing how a file spreads through a sharing network. The original source — <strong>Patient Zero</strong> — has in-degree 0 (never received from anyone).</p>
+                        </div>
+                        <span class="heading-note mono">G = (V, E)</span>
+                    </div>
+
+                    <!-- Stats row -->
+                    <div class="network-stats" id="pzStats">
+                        <div class="stat-card">
+                            <span class="stat-label">Users (Nodes)</span>
+                            <span class="stat-value" id="pzNumUsers">—</span>
+                            <span class="stat-caption">Vertices in the digraph</span>
+                        </div>
+                        <div class="stat-card">
+                            <span class="stat-label">Connections (Edges)</span>
+                            <span class="stat-value" id="pzNumEdges">—</span>
+                            <span class="stat-caption">Directed sharing events</span>
+                        </div>
+                        <div class="stat-card stat-card-highlight">
+                            <span class="stat-label">Patient Zero</span>
+                            <span class="stat-value" id="pzSource">—</span>
+                            <span class="stat-caption">In-degree = 0, out-degree &gt; 0</span>
+                        </div>
+                    </div>
+
+                    <div class="network-layout">
+                        <!-- Graph canvas -->
+                        <div class="panel network-graph pz-graph-panel">
+                            <div class="panel-heading">
+                                <h2>Propagation Graph</h2>
+                                <span class="subtle mono">BFS from Patient Zero</span>
+                            </div>
+                            <p class="graph-message" id="pzMessage" role="status">Loading graph…</p>
+                            <canvas id="pzCanvas" class="pz-canvas" hidden aria-label="Patient Zero propagation graph"></canvas>
+                        </div>
+
+                        <!-- Degree table + paths -->
+                        <div class="panel propagation-panel">
+                            <div class="panel-heading"><h2>Node degrees &amp; paths</h2></div>
+                            <div id="pzDetails">
+                                <table class="pz-table" id="pzDegreeTable" hidden>
+                                    <thead><tr><th>User</th><th>In</th><th>Out</th><th>Role</th></tr></thead>
+                                    <tbody id="pzDegreeBody"></tbody>
+                                </table>
+                                <div class="pz-paths" id="pzPaths" hidden>
+                                    <h3 class="pz-paths-title">Propagation paths from Patient Zero</h3>
+                                    <ul id="pzPathsList"></ul>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
                 <!-- ═══════════════════════════════════════ ABOUT ════════════════════════════════════════ -->
                 <section id="section-about" class="section" hidden aria-labelledby="aboutTitle">
                     <div class="page-heading">
@@ -368,7 +427,7 @@
 
                 <footer class="workspace-footer">
                     <span>DeepFake Detector <span class="footer-version">v2.0</span></span>
-                    <span>File integrity · AI detection · File upload history</span>
+                    <span>File integrity · AI detection · File upload history · Patient Zero graph</span>
                 </footer>
             </main>
         </div>

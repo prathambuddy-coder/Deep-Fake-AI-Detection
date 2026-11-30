@@ -30,7 +30,7 @@ document.addEventListener('DOMContentLoaded', () => {
         text:  { formats: 'TXT, PDF, DOC, DOCX, CSV, JSON, MD, RTF', accept: '.txt,.pdf,.doc,.docx,.csv,.json,.md,.rtf' },
     };
 
-    const contexts = { detect: 'Media verification', network: 'File history', about: 'How it works' };
+    const contexts = { detect: 'Media verification', network: 'File history', patientzero: 'Patient Zero Graph', about: 'How it works' };
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
     /* ── State ───────────────────────────────────────────────────────────── */
@@ -78,6 +78,7 @@ document.addEventListener('DOMContentLoaded', () => {
         closeMenu();
         if (updateUrl && window.location.hash !== `#${name}`) history.pushState(null, '', `#${name}`);
         if (name === 'network') loadGraphData();
+        if (name === 'patientzero') loadPatientZeroGraph();
     }
     navButtons.forEach((btn) => btn.addEventListener('click', (e) => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -585,6 +586,170 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     function formatNumber(v) { return new Intl.NumberFormat().format(v); }
     function capitalise(v)   { return v ? v.charAt(0).toUpperCase() + v.slice(1) : 'Unknown'; }
+
+    /* ── Patient Zero Graph ──────────────────────────────────────────────── */
+    let pzLoaded = false;
+
+    async function loadPatientZeroGraph() {
+        if (pzLoaded) return;
+        const msg    = byId('pzMessage');
+        const canvas = byId('pzCanvas');
+        if (msg)    { msg.textContent = 'Loading graph\u2026'; msg.hidden = false; }
+        if (canvas) canvas.hidden = true;
+
+        try {
+            const res  = await fetch('/patient-zero-data');
+            const data = await res.json();
+            if (data.error || !data.nodes || data.nodes.length === 0) {
+                if (msg) msg.textContent = data.error || 'No sharing network data found.';
+                return;
+            }
+            renderPZStats(data);
+            renderPZTable(data);
+            renderPZPaths(data);
+            drawPZCanvas(data, canvas);
+            if (msg)    msg.hidden = true;
+            if (canvas) canvas.hidden = false;
+            pzLoaded = true;
+        } catch (err) {
+            if (msg) msg.textContent = 'Failed to load graph data.';
+        }
+    }
+
+    function renderPZStats(data) {
+        const set = (id, v) => { const el = byId(id); if (el) el.textContent = v; };
+        set('pzNumUsers', data.num_users   ?? '\u2014');
+        set('pzNumEdges', data.num_connections ?? '\u2014');
+        set('pzSource',   data.patient_zero ?? 'None');
+    }
+
+    function renderPZTable(data) {
+        const tbody = byId('pzDegreeBody');
+        const table = byId('pzDegreeTable');
+        if (!tbody || !table) return;
+        tbody.innerHTML = '';
+        data.nodes.forEach(n => {
+            const tr = document.createElement('tr');
+            if (n.is_patient_zero) tr.classList.add('pz-row-source');
+            const badge = n.is_patient_zero
+                ? '<span class="badge badge-pz">Patient Zero</span>'
+                : 'Recipient';
+            tr.innerHTML = `<td class="mono">${escHtml(n.id)}</td><td class="mono">${n.in_degree}</td><td class="mono">${n.out_degree}</td><td>${badge}</td>`;
+            tbody.appendChild(tr);
+        });
+        table.hidden = false;
+    }
+
+    function renderPZPaths(data) {
+        const list  = byId('pzPathsList');
+        const wrap  = byId('pzPaths');
+        if (!list || !wrap || !data.propagation_paths) return;
+        list.innerHTML = '';
+        Object.entries(data.propagation_paths).forEach(([target, path]) => {
+            const li = document.createElement('li');
+            li.innerHTML = `<span class="mono pz-path">${escHtml(path)}</span>`;
+            list.appendChild(li);
+        });
+        wrap.hidden = Object.keys(data.propagation_paths).length === 0;
+    }
+
+    function drawPZCanvas(data, canvas) {
+        if (!canvas) return;
+        const DPR = window.devicePixelRatio || 1;
+        const W = 560, H = 340;
+        canvas.style.width  = W + 'px';
+        canvas.style.height = H + 'px';
+        canvas.width  = W * DPR;
+        canvas.height = H * DPR;
+        const ctx = canvas.getContext('2d');
+        ctx.scale(DPR, DPR);
+
+        const nodes = data.nodes;
+        const edges = data.edges;
+        const NODE_R = 28;
+
+        // Layout: Patient Zero on left, others in a vertical column(s) on right
+        const posMap = {};
+        const pzNode = nodes.find(n => n.is_patient_zero);
+        const others = nodes.filter(n => !n.is_patient_zero);
+        const total  = nodes.length;
+        const cx = W / 2, cy = H / 2;
+        const radius = Math.min(W, H) * 0.32;
+        nodes.forEach((n, i) => {
+            const angle = (2 * Math.PI * i / total) - Math.PI / 2;
+            posMap[n.id] = { x: cx + radius * Math.cos(angle), y: cy + radius * Math.sin(angle) };
+        });
+        if (pzNode) posMap[pzNode.id] = { x: 80, y: cy };
+
+        // Background
+        ctx.fillStyle = '#0f1923';
+        ctx.fillRect(0, 0, W, H);
+
+        // Edges
+        edges.forEach(e => {
+            const from = posMap[e.from];
+            const to   = posMap[e.to];
+            if (!from || !to) return;
+            const dx = to.x - from.x, dy = to.y - from.y;
+            const len = Math.hypot(dx, dy) || 1;
+            const ux = dx / len, uy = dy / len;
+            const sx = from.x + ux * NODE_R, sy = from.y + uy * NODE_R;
+            const ex = to.x   - ux * NODE_R, ey = to.y   - uy * NODE_R;
+            ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey);
+            ctx.strokeStyle = '#3a7a65'; ctx.lineWidth = 2; ctx.stroke();
+            // Arrowhead
+            const aLen = 12, aW = 7;
+            const ax = ex - ux * aLen, ay = ey - uy * aLen;
+            ctx.beginPath();
+            ctx.moveTo(ex, ey);
+            ctx.lineTo(ax - uy * aW, ay + ux * aW);
+            ctx.lineTo(ax + uy * aW, ay - ux * aW);
+            ctx.closePath();
+            ctx.fillStyle = '#3a7a65'; ctx.fill();
+        });
+
+        // Nodes
+        nodes.forEach(n => {
+            const pos = posMap[n.id];
+            if (!pos) return;
+            const isSource = n.is_patient_zero;
+            if (isSource) {
+                ctx.beginPath(); ctx.arc(pos.x, pos.y, 38, 0, 2 * Math.PI);
+                ctx.fillStyle = 'rgba(229,62,62,0.18)'; ctx.fill();
+            }
+            ctx.beginPath(); ctx.arc(pos.x, pos.y, NODE_R, 0, 2 * Math.PI);
+            ctx.fillStyle   = isSource ? '#c53030' : '#276749';
+            ctx.strokeStyle = isSource ? '#fc8181' : '#68d391';
+            ctx.lineWidth   = isSource ? 3 : 2;
+            ctx.fill(); ctx.stroke();
+
+            ctx.fillStyle    = '#fff';
+            ctx.font         = `bold ${isSource ? 11 : 10}px Inter, sans-serif`;
+            ctx.textAlign    = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(n.id.length > 8 ? n.id.slice(0, 8) : n.id, pos.x, pos.y);
+
+            ctx.font      = '9px Inter, sans-serif';
+            ctx.fillStyle = '#a0d9b8';
+            ctx.fillText(`in:${n.in_degree} out:${n.out_degree}`, pos.x, pos.y + NODE_R + 12);
+        });
+
+        // Legend
+        const ly = H - 16;
+        ctx.beginPath(); ctx.arc(14, ly, 7, 0, 2 * Math.PI);
+        ctx.fillStyle = '#c53030'; ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.75)';
+        ctx.font = '10px Inter, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        ctx.fillText('Patient Zero', 25, ly);
+        ctx.beginPath(); ctx.arc(130, ly, 7, 0, 2 * Math.PI);
+        ctx.fillStyle = '#276749'; ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.75)';
+        ctx.fillText('Recipient', 141, ly);
+    }
+
+    function escHtml(s) {
+        return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
 
     /* ── Init ────────────────────────────────────────────────────────────── */
     navigateTo(window.location.hash.slice(1), false);
