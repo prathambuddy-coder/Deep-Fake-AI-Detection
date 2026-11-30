@@ -75,7 +75,7 @@ def _write_database(rows, db_path=DEFAULT_DB_PATH):
 
 def store_hash(file_id, file_hash, filename=None, db_path=DEFAULT_DB_PATH):
     """
-    Store (or update) a file's hash in the hash database safely.
+    Store a file's original hash without replacing an existing baseline.
     """
     new_row = {
         "file_id": str(file_id),
@@ -85,15 +85,13 @@ def store_hash(file_id, file_hash, filename=None, db_path=DEFAULT_DB_PATH):
 
     with _DB_LOCK:
         rows = _read_database(db_path)
-        updated = False
         for row in rows:
             if row.get("file_id") == str(file_id):
-                row.update(new_row)
-                updated = True
-                break
+                if row.get("original_hash") == file_hash:
+                    return row
+                raise ValueError("An original is already registered for this filename")
 
-        if not updated:
-            rows.append(new_row)
+        rows.append(new_row)
 
         _write_database(rows, db_path)
 

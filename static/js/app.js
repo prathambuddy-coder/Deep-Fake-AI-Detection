@@ -30,7 +30,7 @@ document.addEventListener('DOMContentLoaded', () => {
         text:  { formats: 'TXT, PDF, DOC, DOCX, CSV, JSON, MD, RTF', accept: '.txt,.pdf,.doc,.docx,.csv,.json,.md,.rtf' },
     };
 
-    const contexts = { detect: 'Media verification', network: 'Upload network', about: 'How it works' };
+    const contexts = { detect: 'Media verification', network: 'File history', about: 'How it works' };
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
     /* ── State ───────────────────────────────────────────────────────────── */
@@ -39,6 +39,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let previewUrl       = null;
     let busy             = false;
     let analyzedHash     = sessionStorage.getItem('analyzedHash') || '';
+    let historyFile = sessionStorage.getItem('historyFile') || '';
     let graphRequest     = 0;
 
     /* ── Menu ────────────────────────────────────────────────────────────── */
@@ -201,6 +202,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function clearGraphSelection() {
         analyzedHash = '';
+        historyFile = '';
+        sessionStorage.removeItem('historyFile');
         graphRequest++;
         sessionStorage.removeItem('analyzedHash');
     }
@@ -289,7 +292,9 @@ document.addEventListener('DOMContentLoaded', () => {
             setStep(6, bad.includes(data.final_verdict) ? 'fail' : 'done');
 
             byId('pipelineStatus').textContent = 'Analysis complete';
-            analyzedHash = data.hash.current;
+            historyFile = data.file.name;
+            sessionStorage.setItem('historyFile', historyFile);
+            analyzedHash = data.history_hash || data.hash.current;
             sessionStorage.setItem('analyzedHash', analyzedHash);
             if (!byId('section-network').hidden) loadGraphData();
             displayResults(data);
@@ -357,11 +362,10 @@ document.addEventListener('DOMContentLoaded', () => {
         /* Network */
         setHidden('graphCard', !data.graph);
         if (data.graph) {
-            byId('resUsers').textContent = formatNumber(data.graph.total_browsers);
+            byId('resUsers').textContent = formatNumber(data.graph.after_registration);
             byId('resConnections').textContent = formatNumber(data.graph.total_uploads);
-            const first = data.graph.browsers[0];
-            byId('resPatientZero').textContent = first
-                ? new Date(first.first_seen).toLocaleString() : '—';
+            const first = data.graph.events.find((event) => event.type === 'registered')?.timestamp || null;
+            byId('resPatientZero').textContent = data.graph.registered ? new Date(first).toLocaleString() : 'Not registered';
         }
 
         /* Timestamp & report downloads */
@@ -511,23 +515,22 @@ document.addEventListener('DOMContentLoaded', () => {
     async function loadGraphData() {
         const request = ++graphRequest;
         try {
-            const url   = '/graph-data' + (analyzedHash ? `?hash=${encodeURIComponent(analyzedHash)}` : '');
+            const url   = '/graph-data' + (analyzedHash ? `?hash=${encodeURIComponent(analyzedHash)}&file=${encodeURIComponent(historyFile)}` : '');
             const resp  = await fetch(url, { cache: 'no-store' });
             if (!resp.ok) throw new Error('Upload activity is unavailable');
             const data = await resp.json();
             if (request !== graphRequest) return;
 
-            byId('statUsers').textContent       = formatNumber(data.total_browsers);
+            byId('statUsers').textContent       = formatNumber(data.after_registration);
             byId('statConnections').textContent = formatNumber(data.total_uploads);
-            const first = data.browsers[0];
-            byId('statPatientZero').textContent = first
-                ? new Date(first.first_seen).toLocaleDateString() : 'Unknown';
+            const first = data.events.find((event) => event.type === 'registered')?.timestamp || null;
+            byId('statPatientZero').textContent = data.registered ? new Date(first).toLocaleDateString() : 'Not registered';
 
-            byId('graphMessage').hidden = Boolean(first);
+            byId('graphMessage').hidden = Boolean(data.total_uploads);
             byId('graphMessage').textContent = analyzedHash
                 ? 'No uploads observed for this fingerprint yet'
-                : 'Analyze a file to see its upload network';
-            byId('activityGraph').hidden = !first;
+                : 'Analyze a file to see its upload history';
+            byId('activityGraph').hidden = !data.total_uploads;
             byId('activityFile').textContent = 'SHA-256 ' + (data.fingerprint || '').slice(0, 12);
 
             const nodes   = byId('activityNodes');
@@ -535,14 +538,26 @@ document.addEventListener('DOMContentLoaded', () => {
             nodes.replaceChildren();
             history.replaceChildren();
 
-            for (const browser of data.browsers) {
+            if (data.legacy_uploads) {
                 const li = document.createElement('li');
-                li.textContent = browser.label;
+                li.textContent = `${data.legacy_uploads} earlier uploads (aggregate)`;
                 nodes.append(li);
-                const p = document.createElement('p');
-                p.className = 'path-item';
-                p.textContent = `${browser.label} · ${browser.uploads} ${browser.uploads === 1 ? 'upload' : 'uploads'} · Last seen ${new Date(browser.last_seen).toLocaleString()}`;
-                history.append(p);
+            }
+            for (const [index, timestamp] of data.events.entries()) {
+                const li = document.createElement('li');
+                const labels = {
+                    registered: 'Original registered',
+                    verified: 'Matches registered original',
+                    mismatch: 'Does not match registered original',
+                    unregistered: 'No original registered',
+                };
+                li.textContent = `Upload ${data.legacy_uploads + index + 1} | ${new Date(timestamp.timestamp).toLocaleString()} | ${labels[timestamp.type] || 'Recorded upload'}`;
+                nodes.append(li);
+            }
+            if (data.total_uploads) {
+                history.textContent = data.registered
+                    ? 'The original is the file registered as the baseline. Later events show whether submitted bytes match that fingerprint.'
+                    : 'No successful original registration is recorded for this fingerprint yet. Uploads alone do not prove which copy is the original.';
             }
         } catch {
             if (request !== graphRequest) return;

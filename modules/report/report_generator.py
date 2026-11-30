@@ -186,7 +186,7 @@ def _save_text_report(report, save_path):
 
     if "upload_activity" in report:
         activity = report["upload_activity"]
-        lines.append(f"  Observed browsers: {activity['total_browsers']} | Uploads: {activity['total_uploads']}")
+        lines.append(f"  Uploads of this exact file to this service: {activity['total_uploads']}")
         lines.append("")
 
     if "graph_analysis" in report:

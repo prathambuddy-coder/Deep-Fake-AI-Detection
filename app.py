@@ -31,7 +31,6 @@ import time
 import uuid
 import sqlite3
 import secrets
-import hashlib
 import threading
 from contextlib import closing
 from datetime import datetime
@@ -74,13 +73,14 @@ app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
 app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("MAX_CONTENT_LENGTH", MAX_FILE_SIZE_BYTES))
 
 UPLOAD_FOLDER = os.environ.get("UPLOAD_FOLDER", os.path.join(PROJECT_ROOT, "uploads"))
-HASH_STORE    = os.path.join(PROJECT_ROOT, "data", "hash_database.csv")
+DATA_DIR      = os.environ.get("DATA_DIR", os.path.join(PROJECT_ROOT, "data"))
+HASH_STORE    = os.path.join(DATA_DIR, "hash_database.csv")
 OUTPUTS_DIR   = os.path.join(PROJECT_ROOT, "outputs")
-ACTIVITY_DB   = os.path.join(PROJECT_ROOT, "data", "upload_activity.sqlite3")
+ACTIVITY_DB   = os.path.join(DATA_DIR, "upload_activity.sqlite3")
 
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 os.makedirs(OUTPUTS_DIR, exist_ok=True)
-os.makedirs(os.path.dirname(HASH_STORE), exist_ok=True)
+os.makedirs(DATA_DIR, exist_ok=True)
 
 app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
 app.config["ACTIVITY_DB"]   = ACTIVITY_DB
@@ -224,68 +224,55 @@ app.after_request(_add_security_headers)
 
 
 # ---------------------------------------------------------------------------
-# Browser-identity / upload-activity helpers
+# Server-recorded file activity
 # ---------------------------------------------------------------------------
 
-def _browser_key() -> str:
-    key = request.cookies.get("analysis_browser", "")
-    return key if re.fullmatch(r"[a-f0-9]{64}", key) else secrets.token_hex(32)
-
-
-def _remember_browser(response, key: str):
-    response.set_cookie(
-        "analysis_browser", key,
-        httponly=True, samesite="Strict",
-        secure=request.is_secure,
-        max_age=365 * 86400,
-    )
-    return response
-
-
-def _ensure_activity_db():
-    """Create the SQLite schema and enable WAL mode for concurrency."""
-    with closing(sqlite3.connect(app.config["ACTIVITY_DB"], timeout=10)) as db:
-        with db:
-            db.execute("PRAGMA journal_mode=WAL")
-            db.execute("""CREATE TABLE IF NOT EXISTS sightings (
-                digest     TEXT NOT NULL,
-                browser    TEXT NOT NULL,
-                uploads    INTEGER NOT NULL DEFAULT 1,
-                first_seen TEXT NOT NULL,
-                last_seen  TEXT NOT NULL,
-                PRIMARY KEY (digest, browser)
-            )""")
-
-
-def _upload_activity(digest: str, key: str | None = None) -> dict:
-    _ensure_activity_db()
-    with closing(sqlite3.connect(app.config["ACTIVITY_DB"], timeout=10)) as db, db:
-        if key and re.fullmatch(r"[a-f0-9]{64}", digest):
-            browser = hashlib.sha256((digest + key).encode()).hexdigest()
-            now     = datetime.now().astimezone().isoformat()
-            db.execute(
-                """INSERT INTO sightings(digest, browser, uploads, first_seen, last_seen)
-                   VALUES (?, ?, 1, ?, ?)
-                   ON CONFLICT(digest, browser) DO UPDATE SET
-                       uploads   = uploads + 1,
-                       last_seen = excluded.last_seen""",
-                (digest, browser, now, now),
-            )
-        rows = db.execute(
-            """SELECT uploads, first_seen, last_seen FROM sightings
-               WHERE digest = ? ORDER BY first_seen, rowid""",
+def _upload_activity(db, digest: str, *, event_type=None, file_id="") -> dict:
+    db.execute("""CREATE TABLE IF NOT EXISTS upload_events (
+        digest TEXT NOT NULL, recorded_at TEXT NOT NULL,
+        event_type TEXT NOT NULL DEFAULT 'upload',
+        file_id TEXT NOT NULL DEFAULT ''
+    )""")
+    columns = {row[1] for row in db.execute("PRAGMA table_info(upload_events)")}
+    if "event_type" not in columns:
+        db.execute("ALTER TABLE upload_events ADD COLUMN event_type TEXT NOT NULL DEFAULT 'upload'")
+    if "file_id" not in columns:
+        db.execute("ALTER TABLE upload_events ADD COLUMN file_id TEXT NOT NULL DEFAULT ''")
+    db.execute("CREATE INDEX IF NOT EXISTS events_by_file ON upload_events(digest, recorded_at)")
+    if file_id and not event_type and not db.execute(
+        "SELECT 1 FROM upload_events WHERE file_id=? AND digest=? LIMIT 1", (file_id, digest)
+    ).fetchone():
+        file_id = ""
+    if event_type:
+        db.execute("INSERT INTO upload_events(digest, recorded_at, event_type, file_id) VALUES (?, ?, ?, ?)",
+                   (digest, datetime.now().astimezone().isoformat(), event_type, file_id))
+    registered_rows = db.execute(
+        "SELECT digest FROM upload_events WHERE file_id=? AND event_type='registered' ORDER BY rowid LIMIT 1",
+        (file_id,),
+    ).fetchone() if file_id else None
+    baseline_digest = registered_rows[0] if registered_rows else digest
+    rows = db.execute(
+        "SELECT recorded_at, event_type, digest FROM upload_events WHERE file_id=? ORDER BY rowid",
+        (file_id,),
+    ).fetchall() if file_id else db.execute(
+        "SELECT recorded_at, event_type, digest FROM upload_events WHERE digest=? ORDER BY rowid", (digest,)
+    ).fetchall()
+    events = [{"timestamp": row[0], "type": row[1], "digest": row[2]} for row in rows]
+    legacy_count, legacy_first = 0, None
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sightings'").fetchone():
+        legacy_count, legacy_first = db.execute(
+            "SELECT COALESCE(SUM(uploads), 0), MIN(first_seen) FROM sightings WHERE digest=?",
             (digest,),
-        ).fetchall()
-
-    browsers = [
-        {"label": f"Browser {i}", "uploads": n, "first_seen": f, "last_seen": l}
-        for i, (n, f, l) in enumerate(rows, 1)
-    ]
+        ).fetchone()
+    registration = next((i for i, event in enumerate(events) if event["type"] == "registered"), None)
     return {
-        "browsers":       browsers,
-        "total_browsers": len(rows),
-        "total_uploads":  sum(r[0] for r in rows),
-        "fingerprint":    digest,
+        "fingerprint": baseline_digest if file_id and registered_rows else digest,
+        "events": events,
+        "legacy_uploads": legacy_count,
+        "total_uploads": legacy_count + len(events),
+        "after_registration": len(events) - registration - 1 if registration is not None else 0,
+        "first_seen": next((event["timestamp"] for event in events if event["type"] == "registered"), None),
+        "registered": bool(registered_rows) if file_id else any(event["type"] == "registered" for event in events),
     }
 
 
@@ -356,7 +343,7 @@ def index():
         )
     )
     page.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
-    return _remember_browser(page, _browser_key())
+    return page
 
 
 @app.route("/upload", methods=["POST"])
@@ -426,11 +413,18 @@ def upload_file():
         ai_result = detect_ai_content(file_path)
 
         # Step 4-6: Hash operations
-        hash_result = _run_hash_action(file_path, display_name, action)
-
-        # Upload activity graph
-        key      = _browser_key()
-        activity = _upload_activity(hash_result["current_hash"], key)
+        with closing(sqlite3.connect(app.config["ACTIVITY_DB"], timeout=10)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            effective_action = action if logic_result["overall"] else "check"
+            hash_result = _run_hash_action(file_path, display_name, effective_action)
+            if hash_result["verdict"].startswith("Registered"):
+                event_type = "registered"
+            elif not hash_result["original_hash"]:
+                event_type = "unregistered"
+            else:
+                event_type = "verified" if hash_result["match"] else "mismatch"
+            activity = _upload_activity(db, hash_result["current_hash"],
+                                        event_type=event_type, file_id=display_name)
 
         # Final verdict & downloadable report
         final_verdict = determine_final_verdict(logic_result, hash_result)
@@ -494,13 +488,14 @@ def upload_file():
             "final_verdict":    final_verdict,
             "action_performed": action,
             "graph":            activity,
+            "history_hash":     activity["fingerprint"],
             "report": {
                 "txt_url":  report_txt_url,
                 "json_url": report_json_url,
             },
         }
 
-        return _remember_browser(jsonify(response_data), key)
+        return jsonify(response_data)
 
     except Exception:
         app.logger.exception("Unexpected error during analysis")
@@ -517,8 +512,9 @@ def upload_file():
 def _run_hash_action(file_path: str, file_id: str, action: str) -> dict:
     """Execute the requested hash action and return a normalised result dict."""
     hash_store = app.config["HASH_STORE"]
-    if action == "register":
-        h = generate_hash(file_path)
+    res = verify_file(file_path, file_id, db_path=hash_store)
+    if action in {"auto", "register"} and res["status"] == "NO_RECORD":
+        h = res["current_hash"]
         store_hash(file_id, h, filename=file_id, db_path=hash_store)
         return {
             "filename":      file_id,
@@ -527,30 +523,7 @@ def _run_hash_action(file_path: str, file_id: str, action: str) -> dict:
             "match":         True,
             "verdict":       "Registered",
         }
-
-    elif action == "check":
-        res     = verify_file(file_path, file_id, db_path=hash_store)
-        verdict = {"AUTHENTIC": "Authentic", "TAMPERED": "Tampered"}.get(res["status"], "Unknown")
-        return {
-            "filename":      file_id,
-            "current_hash":  res["current_hash"],
-            "original_hash": res["stored_hash"],
-            "match":         res["hash_match"],
-            "verdict":       verdict,
-        }
-
-    res = verify_file(file_path, file_id, db_path=hash_store)
-    if res["status"] == "NO_RECORD":
-        h = res["current_hash"]
-        store_hash(file_id, h, filename=file_id, db_path=hash_store)
-        return {
-            "filename":      file_id,
-            "current_hash":  h,
-            "original_hash": h,
-            "match":         True,
-            "verdict":       "Registered (first upload)",
-        }
-    verdict = "Authentic" if res["status"] == "AUTHENTIC" else "Tampered"
+    verdict = {"AUTHENTIC": "Authentic", "TAMPERED": "Tampered"}.get(res["status"], "Unknown")
     return {
         "filename":      file_id,
         "current_hash":  res["current_hash"],
@@ -569,7 +542,10 @@ def get_graph_data():
     digest = request.args.get("hash", "").lower()
     if digest and not re.fullmatch(r"[a-f0-9]{64}", digest):
         return _json_error("Invalid fingerprint format", 400)
-    return jsonify(_upload_activity(digest))
+    file_id = request.args.get("file", "")
+    with closing(sqlite3.connect(app.config["ACTIVITY_DB"], timeout=10)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        return jsonify(_upload_activity(db, digest, file_id=file_id))
 
 
 @app.route("/registered-files", methods=["GET"])

@@ -48,7 +48,7 @@
             </button>
             <nav class="primary-navigation" id="primaryNavigation" aria-label="Main navigation">
                 <a class="nav-pill active" href="#detect" data-section="detect" aria-controls="section-detect" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#icon-shield"/></svg><span>Verify</span></a>
-                <a class="nav-pill" href="#network" data-section="network" aria-controls="section-network"><svg class="icon" aria-hidden="true"><use href="#icon-network"/></svg><span>Network</span></a>
+                <a class="nav-pill" href="#network" data-section="network" aria-controls="section-network"><svg class="icon" aria-hidden="true"><use href="#icon-network"/></svg><span>History</span></a>
                 <a class="nav-pill" href="#about" data-section="about" aria-controls="section-about"><svg class="icon" aria-hidden="true"><use href="#icon-info"/></svg><span>About</span></a>
                 <button class="btn btn-primary mobile-new-analysis" type="button" data-new-analysis>New analysis</button>
             </nav>
@@ -143,7 +143,7 @@
                                     <li><span class="evidence-icon"><svg class="icon" aria-hidden="true"><use href="#icon-ai"/></svg></span><div><h3>AI detection</h3><p>Scan for AI-generation signals across metadata, pixels, and codec data.</p></div></li>
                                     <li><span class="evidence-icon"><svg class="icon" aria-hidden="true"><use href="#icon-logic"/></svg></span><div><h3>Inspect metadata</h3><p>Check the file type, size, and available properties.</p></div></li>
                                     <li><span class="evidence-icon"><svg class="icon" aria-hidden="true"><use href="#icon-hash"/></svg></span><div><h3>Compare fingerprints</h3><p>Match the SHA-256 hash against a registered original.</p></div></li>
-                                    <li><span class="evidence-icon"><svg class="icon" aria-hidden="true"><use href="#icon-network"/></svg></span><div><h3>Observe submissions</h3><p>See which browser profiles submitted the same file.</p></div></li>
+                                    <li><span class="evidence-icon"><svg class="icon" aria-hidden="true"><use href="#icon-network"/></svg></span><div><h3>Observe submissions</h3><p>See when the service received the same file.</p></div></li>
                                 </ol>
                             </aside>
                             <aside class="baseline-note">
@@ -265,13 +265,13 @@
                                 </dl>
                             </div>
 
-                            <!-- Network analysis -->
+                            <!-- File history -->
                             <div class="result-card" id="graphCard">
-                                <div class="result-card-header"><svg class="icon" aria-hidden="true"><use href="#icon-network"/></svg><h3>Network analysis</h3></div>
+                                <div class="result-card-header"><svg class="icon" aria-hidden="true"><use href="#icon-network"/></svg><h3>File history</h3></div>
                                 <dl class="result-card-body">
-                                    <div class="result-row"><dt>Browsers</dt><dd id="resUsers">—</dd></div>
+                                    <div class="result-row"><dt>Uploads after registration</dt><dd id="resUsers">—</dd></div>
                                     <div class="result-row"><dt>Uploads</dt><dd id="resConnections">—</dd></div>
-                                    <div class="result-row result-row-highlight"><dt>First seen</dt><dd id="resPatientZero" class="badge badge-info">—</dd></div>
+                                    <div class="result-row result-row-highlight"><dt>Original registered</dt><dd id="resPatientZero" class="badge badge-info">—</dd></div>
                                 </dl>
                             </div>
                         </div>
@@ -281,25 +281,25 @@
                 <!-- ═══════════════════════════════════════ NETWORK ══════════════════════════════════════ -->
                 <section id="section-network" class="section" hidden aria-labelledby="networkTitle">
                     <div class="page-heading">
-                        <div><h1 id="networkTitle">Upload network</h1><p class="page-description">Each node represents a browser profile that submitted these exact file contents. Positions show connections to the file.</p></div>
+                        <div><h1 id="networkTitle">File upload history</h1><p class="page-description">The history marks the registered original and records whether later submissions match its SHA-256 fingerprint. Changes are grouped by the filename used during registration.</p></div>
                         <span class="heading-note mono">G = (V, E)</span>
                     </div>
                     <div class="network-stats" id="networkStats">
-                        <div class="stat-card"><span class="stat-label">Observed browsers</span><span class="stat-value" id="statUsers">—</span><span class="stat-caption">Distinct profiles for this file</span></div>
+                        <div class="stat-card"><span class="stat-label">Uploads after registration</span><span class="stat-value" id="statUsers">—</span><span class="stat-caption">Uploads after the original is registered</span></div>
                         <div class="stat-card"><span class="stat-label">Uploads</span><span class="stat-value" id="statConnections">—</span><span class="stat-caption">Completed submissions</span></div>
-                        <div class="stat-card stat-card-highlight"><span class="stat-label">First seen</span><span class="stat-value" id="statPatientZero">—</span><span class="stat-caption">Earliest observed upload</span></div>
+                        <div class="stat-card stat-card-highlight"><span class="stat-label">Original registered</span><span class="stat-value" id="statPatientZero">—</span><span class="stat-caption">First trusted baseline registration</span></div>
                     </div>
                     <div class="network-layout">
                         <div class="panel network-graph" id="networkGraph">
-                            <div class="panel-heading"><h2>Upload network</h2><span class="subtle mono">File and browsers</span></div>
-                            <p class="graph-message" id="graphMessage" role="status">Loading network data</p>
+                            <div class="panel-heading"><h2>File upload history</h2><span class="subtle mono">Exact SHA-256 match</span></div>
+                            <p class="graph-message" id="graphMessage" role="status">Loading upload history</p>
                             <div id="activityGraph" class="activity-graph" hidden>
                                 <strong id="activityFile"></strong>
                                 <ul id="activityNodes"></ul>
                             </div>
                         </div>
                         <div class="panel propagation-panel">
-                            <div class="panel-heading"><h2>Observed activity</h2></div>
+                            <div class="panel-heading"><h2>What this shows</h2></div>
                             <div class="propagation-paths" id="propagationPaths"></div>
                         </div>
                     </div>
@@ -345,8 +345,8 @@
                         <article class="about-card">
                             <svg class="icon" aria-hidden="true"><use href="#icon-network"/></svg>
                             <h2>Graph theory</h2>
-                            <p>Each browser profile connects to every file fingerprint it submits. Repeated submissions increase its upload count.</p>
-                            <div class="about-formula">Browser → File fingerprint</div>
+                            <p>Each recorded upload connects to the fingerprint of the file received.</p>
+                            <div class="about-formula">Upload → File fingerprint</div>
                         </article>
                     </div>
                     <div class="workflow-section panel">
@@ -360,7 +360,7 @@
                             <li>AI-generation signal analysis</li>
                             <li>Frame-level scan (video)</li>
                             <li>Determine final verdict</li>
-                            <li>Log to sharing network</li>
+                            <li>Record upload time</li>
                             <li>Generate report</li>
                         </ol>
                     </div>
@@ -368,7 +368,7 @@
 
                 <footer class="workspace-footer">
                     <span>DeepFake Detector <span class="footer-version">v2.0</span></span>
-                    <span>File integrity · AI detection · Sharing network analysis</span>
+                    <span>File integrity · AI detection · File upload history</span>
                 </footer>
             </main>
         </div>
