@@ -550,38 +550,116 @@ def get_graph_data():
 
 @app.get("/patient-zero-data")
 def get_patient_zero_data():
-    """Return sharing network graph data with Patient Zero analysis."""
+    """
+    Return Patient Zero propagation graph for a specific file.
+
+    Query params:
+        file  — filename (file_id) used during registration.
+                If omitted, returns the static demo network from sharing_network.csv.
+    """
+    file_id = request.args.get("file", "").strip()
+
+    # ── Dynamic: build from real upload_events ──────────────────────────────
+    if file_id:
+        try:
+            with closing(sqlite3.connect(app.config["ACTIVITY_DB"], timeout=10)) as db:
+                # Ensure table exists before querying
+                db.execute("""CREATE TABLE IF NOT EXISTS upload_events (
+                    digest TEXT NOT NULL, recorded_at TEXT NOT NULL,
+                    event_type TEXT NOT NULL DEFAULT 'upload',
+                    file_id TEXT NOT NULL DEFAULT ''
+                )""")
+                rows = db.execute(
+                    "SELECT recorded_at, event_type, digest FROM upload_events "
+                    "WHERE file_id=? ORDER BY rowid",
+                    (file_id,),
+                ).fetchall()
+        except Exception as exc:
+            app.logger.exception("Patient zero DB error")
+            return jsonify({"error": str(exc), "nodes": [], "edges": [], "patient_zero": None}), 500
+
+        if not rows:
+            return jsonify({
+                "nodes": [], "edges": [], "patient_zero": None,
+                "all_sources": [], "num_users": 0, "num_connections": 0,
+                "propagation_paths": {}, "file_id": file_id,
+                "message": "No upload history found for this file.",
+            })
+
+        # Build a linear chain graph: Upload_1 → Upload_2 → Upload_3 …
+        # Upload_1 (registered) = Patient Zero  (in-degree 0)
+        # Each later upload = new recipient node connected from the previous
+        EVENT_COLOUR = {
+            "registered":   "registered",
+            "verified":     "verified",
+            "mismatch":     "mismatch",
+            "unregistered": "unregistered",
+        }
+        nodes, edges, paths = [], [], {}
+        for i, (ts, evt, digest) in enumerate(rows):
+            label = f"Upload_{i + 1}"
+            nodes.append({
+                "id":             label,
+                "in_degree":      0 if i == 0 else 1,
+                "out_degree":     1 if i < len(rows) - 1 else 0,
+                "is_patient_zero": i == 0,
+                "event_type":     EVENT_COLOUR.get(evt, "upload"),
+                "timestamp":      ts,
+                "digest":         digest[:14] if digest else "",
+            })
+            if i > 0:
+                edges.append({"from": f"Upload_{i}", "to": label})
+
+        patient_zero = nodes[0]["id"] if nodes else None
+
+        # BFS-style paths: each node's path starts from Upload_1
+        for i in range(1, len(nodes)):
+            chain = [f"Upload_{j + 1}" for j in range(i + 1)]
+            paths[nodes[i]["id"]] = " → ".join(chain)
+
+        return jsonify({
+            "nodes":             nodes,
+            "edges":             edges,
+            "patient_zero":      patient_zero,
+            "all_sources":       [patient_zero] if patient_zero else [],
+            "num_users":         len(nodes),
+            "num_connections":   len(edges),
+            "propagation_paths": paths,
+            "file_id":           file_id,
+        })
+
+    # ── Static fallback: demo sharing_network.csv ───────────────────────────
     try:
         from modules.graph.graph_analysis import analyze_network
         network_csv = os.path.join(DATA_DIR, "sharing_network.csv")
         if not os.path.exists(network_csv):
-            return jsonify({"error": "No sharing network data found", "nodes": [], "edges": [], "patient_zero": None})
+            return jsonify({"error": "No sharing network data found",
+                            "nodes": [], "edges": [], "patient_zero": None})
         graph, result = analyze_network(network_csv)
-        # Build node list with degree info
         nodes = []
         for node in graph.nodes():
             d = result["degree_data"].get(node, {})
             nodes.append({
-                "id": node,
-                "in_degree":  d.get("in_degree", 0),
-                "out_degree": d.get("out_degree", 0),
+                "id":             node,
+                "in_degree":      d.get("in_degree", 0),
+                "out_degree":     d.get("out_degree", 0),
                 "is_patient_zero": node in result["possible_sources"],
+                "event_type":     "registered" if node in result["possible_sources"] else "verified",
             })
-        # Build edge list
         edges = [{"from": u, "to": v} for u, v in graph.edges()]
-        # Build propagation paths (stringify)
         paths = {k: " → ".join(v) for k, v in result["propagation_paths"].items()}
         return jsonify({
-            "nodes":         nodes,
-            "edges":         edges,
-            "patient_zero":  result["possible_sources"][0] if result["possible_sources"] else None,
-            "all_sources":   result["possible_sources"],
-            "num_users":     result["number_of_users"],
-            "num_connections": result["number_of_connections"],
+            "nodes":             nodes,
+            "edges":             edges,
+            "patient_zero":      result["possible_sources"][0] if result["possible_sources"] else None,
+            "all_sources":       result["possible_sources"],
+            "num_users":         result["number_of_users"],
+            "num_connections":   result["number_of_connections"],
             "propagation_paths": paths,
+            "file_id":           "",
         })
     except Exception as exc:
-        app.logger.exception("Patient zero data error")
+        app.logger.exception("Patient zero static error")
         return jsonify({"error": str(exc), "nodes": [], "edges": [], "patient_zero": None}), 500
 
 

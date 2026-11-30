@@ -317,6 +317,21 @@
                         <span class="heading-note mono">G = (V, E)</span>
                     </div>
 
+                    <!-- File selector -->
+                    <div class="pz-file-selector panel">
+                        <div class="pz-selector-row">
+                            <label for="pzFileSelect" class="pz-selector-label">
+                                <svg class="icon" aria-hidden="true"><use href="#icon-file"/></svg>
+                                View graph for file:
+                            </label>
+                            <select id="pzFileSelect" class="pz-select">
+                                <option value="">— Demo network (static) —</option>
+                            </select>
+                            <button type="button" class="btn btn-secondary btn-sm" id="pzRefreshBtn">Refresh</button>
+                        </div>
+                        <p class="pz-selector-hint" id="pzSelectorHint">Upload and register a file first, then select it here to see its real propagation graph.</p>
+                    </div>
+
                     <!-- Stats row -->
                     <div class="network-stats" id="pzStats">
                         <div class="stat-card">

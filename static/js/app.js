@@ -588,20 +588,29 @@ document.addEventListener('DOMContentLoaded', () => {
     function capitalise(v)   { return v ? v.charAt(0).toUpperCase() + v.slice(1) : 'Unknown'; }
 
     /* ── Patient Zero Graph ──────────────────────────────────────────────── */
-    let pzLoaded = false;
+    let pzCurrentFile = '';   // which file is currently shown
+    let pzRendered    = '';   // which file was last rendered (avoid duplicate draws)
 
-    async function loadPatientZeroGraph() {
-        if (pzLoaded) return;
+    async function loadPatientZeroGraph(fileId) {
+        fileId = (fileId === undefined ? pzCurrentFile : fileId) || '';
+        pzCurrentFile = fileId;
+
         const msg    = byId('pzMessage');
         const canvas = byId('pzCanvas');
         if (msg)    { msg.textContent = 'Loading graph\u2026'; msg.hidden = false; }
         if (canvas) canvas.hidden = true;
 
+        // Populate the file dropdown first (always refresh list)
+        await populatePZDropdown(fileId);
+
+        const url = fileId ? `/patient-zero-data?file=${encodeURIComponent(fileId)}` : '/patient-zero-data';
         try {
-            const res  = await fetch('/patient-zero-data');
+            const res  = await fetch(url);
             const data = await res.json();
-            if (data.error || !data.nodes || data.nodes.length === 0) {
-                if (msg) msg.textContent = data.error || 'No sharing network data found.';
+
+            if (data.error) { if (msg) msg.textContent = data.error; return; }
+            if (!data.nodes || data.nodes.length === 0) {
+                if (msg) msg.textContent = data.message || 'No upload events found for this file. Upload and register it first.';
                 return;
             }
             renderPZStats(data);
@@ -610,17 +619,61 @@ document.addEventListener('DOMContentLoaded', () => {
             drawPZCanvas(data, canvas);
             if (msg)    msg.hidden = true;
             if (canvas) canvas.hidden = false;
-            pzLoaded = true;
+            pzRendered = fileId;
+
+            // Update hint
+            const hint = byId('pzSelectorHint');
+            if (hint) hint.textContent = fileId
+                ? `Showing real upload chain for "${fileId}". Each node = one upload event.`
+                : 'Showing static demo network. Select a registered file above to see its real graph.';
         } catch (err) {
             if (msg) msg.textContent = 'Failed to load graph data.';
         }
     }
 
+    async function populatePZDropdown(currentFileId) {
+        const sel = byId('pzFileSelect');
+        if (!sel) return;
+        try {
+            const res  = await fetch('/registered-files');
+            const data = await res.json();
+            const files = Object.keys(data.files || {});
+            // Rebuild options
+            sel.innerHTML = '<option value="">\u2014 Demo network (static) \u2014</option>';
+            files.forEach(f => {
+                const opt = document.createElement('option');
+                opt.value = f;
+                opt.textContent = f.length > 48 ? f.slice(0, 46) + '\u2026' : f;
+                if (f === currentFileId) opt.selected = true;
+                sel.appendChild(opt);
+            });
+            // Auto-select the most recently analysed file
+            if (!currentFileId && historyFile && files.includes(historyFile)) {
+                sel.value = historyFile;
+            }
+        } catch (_) {}
+    }
+
+    // Wire up the dropdown + refresh button
+    document.addEventListener('DOMContentLoaded', () => {}, { once: true });
+    (function wirePZControls() {
+        const sel = byId('pzFileSelect');
+        const btn = byId('pzRefreshBtn');
+        if (sel) sel.addEventListener('change', () => {
+            pzRendered = '__force__';
+            loadPatientZeroGraph(sel.value);
+        });
+        if (btn) btn.addEventListener('click', () => {
+            pzRendered = '__force__';
+            loadPatientZeroGraph(byId('pzFileSelect')?.value || '');
+        });
+    })();
+
     function renderPZStats(data) {
         const set = (id, v) => { const el = byId(id); if (el) el.textContent = v; };
-        set('pzNumUsers', data.num_users   ?? '\u2014');
-        set('pzNumEdges', data.num_connections ?? '\u2014');
-        set('pzSource',   data.patient_zero ?? 'None');
+        set('pzNumUsers', data.num_users        ?? '\u2014');
+        set('pzNumEdges', data.num_connections  ?? '\u2014');
+        set('pzSource',   data.patient_zero     ?? 'None');
     }
 
     function renderPZTable(data) {
@@ -633,25 +686,39 @@ document.addEventListener('DOMContentLoaded', () => {
             if (n.is_patient_zero) tr.classList.add('pz-row-source');
             const badge = n.is_patient_zero
                 ? '<span class="badge badge-pz">Patient Zero</span>'
-                : 'Recipient';
-            tr.innerHTML = `<td class="mono">${escHtml(n.id)}</td><td class="mono">${n.in_degree}</td><td class="mono">${n.out_degree}</td><td>${badge}</td>`;
+                : `<span class="pz-evt-${n.event_type || 'verified'}">${(n.event_type||'recipient').charAt(0).toUpperCase()+(n.event_type||'recipient').slice(1)}</span>`;
+            const ts = n.timestamp
+                ? ` <span class="mono pz-ts">${new Date(n.timestamp).toLocaleTimeString()}</span>`
+                : '';
+            tr.innerHTML = `<td class="mono">${escHtml(n.id)}</td>`
+                         + `<td class="mono">${n.in_degree}</td>`
+                         + `<td class="mono">${n.out_degree}</td>`
+                         + `<td>${badge}${ts}</td>`;
             tbody.appendChild(tr);
         });
         table.hidden = false;
     }
 
     function renderPZPaths(data) {
-        const list  = byId('pzPathsList');
-        const wrap  = byId('pzPaths');
+        const list = byId('pzPathsList');
+        const wrap = byId('pzPaths');
         if (!list || !wrap || !data.propagation_paths) return;
         list.innerHTML = '';
-        Object.entries(data.propagation_paths).forEach(([target, path]) => {
+        Object.entries(data.propagation_paths).forEach(([, path]) => {
             const li = document.createElement('li');
             li.innerHTML = `<span class="mono pz-path">${escHtml(path)}</span>`;
             list.appendChild(li);
         });
         wrap.hidden = Object.keys(data.propagation_paths).length === 0;
     }
+
+    // Colours per upload event type
+    const PZ_COLOURS = {
+        registered:   { fill: '#c53030', stroke: '#fc8181', glow: 'rgba(197,48,48,0.22)' },
+        verified:     { fill: '#276749', stroke: '#68d391', glow: null },
+        mismatch:     { fill: '#c05621', stroke: '#f6ad55', glow: 'rgba(192,86,33,0.20)' },
+        unregistered: { fill: '#4a5568', stroke: '#a0aec0', glow: null },
+    };
 
     function drawPZCanvas(data, canvas) {
         if (!canvas) return;
@@ -664,17 +731,15 @@ document.addEventListener('DOMContentLoaded', () => {
         const ctx = canvas.getContext('2d');
         ctx.scale(DPR, DPR);
 
-        const nodes = data.nodes;
-        const edges = data.edges;
+        const nodes  = data.nodes;
+        const edges  = data.edges;
         const NODE_R = 28;
-
-        // Layout: Patient Zero on left, others in a vertical column(s) on right
         const posMap = {};
         const pzNode = nodes.find(n => n.is_patient_zero);
-        const others = nodes.filter(n => !n.is_patient_zero);
         const total  = nodes.length;
         const cx = W / 2, cy = H / 2;
         const radius = Math.min(W, H) * 0.32;
+
         nodes.forEach((n, i) => {
             const angle = (2 * Math.PI * i / total) - Math.PI / 2;
             posMap[n.id] = { x: cx + radius * Math.cos(angle), y: cy + radius * Math.sin(angle) };
@@ -685,10 +750,9 @@ document.addEventListener('DOMContentLoaded', () => {
         ctx.fillStyle = '#0f1923';
         ctx.fillRect(0, 0, W, H);
 
-        // Edges
+        // Edges with arrows
         edges.forEach(e => {
-            const from = posMap[e.from];
-            const to   = posMap[e.to];
+            const from = posMap[e.from], to = posMap[e.to];
             if (!from || !to) return;
             const dx = to.x - from.x, dy = to.y - from.y;
             const len = Math.hypot(dx, dy) || 1;
@@ -697,7 +761,6 @@ document.addEventListener('DOMContentLoaded', () => {
             const ex = to.x   - ux * NODE_R, ey = to.y   - uy * NODE_R;
             ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey);
             ctx.strokeStyle = '#3a7a65'; ctx.lineWidth = 2; ctx.stroke();
-            // Arrowhead
             const aLen = 12, aW = 7;
             const ax = ex - ux * aLen, ay = ey - uy * aLen;
             ctx.beginPath();
@@ -708,46 +771,58 @@ document.addEventListener('DOMContentLoaded', () => {
             ctx.fillStyle = '#3a7a65'; ctx.fill();
         });
 
-        // Nodes
+        // Nodes — colour driven by event_type
         nodes.forEach(n => {
             const pos = posMap[n.id];
             if (!pos) return;
-            const isSource = n.is_patient_zero;
-            if (isSource) {
+            const col = PZ_COLOURS[n.is_patient_zero ? 'registered' : (n.event_type || 'verified')]
+                      || PZ_COLOURS.verified;
+            if (col.glow) {
                 ctx.beginPath(); ctx.arc(pos.x, pos.y, 38, 0, 2 * Math.PI);
-                ctx.fillStyle = 'rgba(229,62,62,0.18)'; ctx.fill();
+                ctx.fillStyle = col.glow; ctx.fill();
             }
             ctx.beginPath(); ctx.arc(pos.x, pos.y, NODE_R, 0, 2 * Math.PI);
-            ctx.fillStyle   = isSource ? '#c53030' : '#276749';
-            ctx.strokeStyle = isSource ? '#fc8181' : '#68d391';
-            ctx.lineWidth   = isSource ? 3 : 2;
+            ctx.fillStyle   = col.fill;
+            ctx.strokeStyle = col.stroke;
+            ctx.lineWidth   = n.is_patient_zero ? 3 : 2;
             ctx.fill(); ctx.stroke();
 
             ctx.fillStyle    = '#fff';
-            ctx.font         = `bold ${isSource ? 11 : 10}px Inter, sans-serif`;
+            ctx.font         = `bold ${n.is_patient_zero ? 11 : 10}px Inter, sans-serif`;
             ctx.textAlign    = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillText(n.id.length > 8 ? n.id.slice(0, 8) : n.id, pos.x, pos.y);
-
-            ctx.font      = '9px Inter, sans-serif';
+            const label = n.id.length > 10 ? n.id.slice(0, 10) : n.id;
+            ctx.fillText(label, pos.x, pos.y - 2);
+            if (!n.is_patient_zero && n.event_type) {
+                ctx.font = '8px Inter, sans-serif';
+                ctx.fillStyle = col.stroke;
+                ctx.fillText(n.event_type, pos.x, pos.y + 11);
+            }
+            ctx.font = '8px Inter, sans-serif';
             ctx.fillStyle = '#a0d9b8';
             ctx.fillText(`in:${n.in_degree} out:${n.out_degree}`, pos.x, pos.y + NODE_R + 12);
         });
 
         // Legend
-        const ly = H - 16;
-        ctx.beginPath(); ctx.arc(14, ly, 7, 0, 2 * Math.PI);
-        ctx.fillStyle = '#c53030'; ctx.fill();
-        ctx.fillStyle = 'rgba(255,255,255,0.75)';
-        ctx.font = '10px Inter, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-        ctx.fillText('Patient Zero', 25, ly);
-        ctx.beginPath(); ctx.arc(130, ly, 7, 0, 2 * Math.PI);
-        ctx.fillStyle = '#276749'; ctx.fill();
-        ctx.fillStyle = 'rgba(255,255,255,0.75)';
-        ctx.fillText('Recipient', 141, ly);
+        const legend = [
+            { col: '#c53030', label: 'Patient Zero' },
+            { col: '#276749', label: 'Verified' },
+            { col: '#c05621', label: 'Mismatch' },
+        ];
+        let lx = 10;
+        const ly = H - 14;
+        ctx.font = '9px Inter, sans-serif';
+        ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        legend.forEach(item => {
+            ctx.beginPath(); ctx.arc(lx + 6, ly, 5, 0, 2 * Math.PI);
+            ctx.fillStyle = item.col; ctx.fill();
+            ctx.fillStyle = 'rgba(255,255,255,0.75)';
+            ctx.fillText(item.label, lx + 15, ly);
+            lx += ctx.measureText(item.label).width + 28;
+        });
     }
 
-    function escHtml(s) {
+        function escHtml(s) {
         return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     }
 
